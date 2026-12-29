@@ -2,7 +2,7 @@
 
 Aplikasi Streamlit untuk dosen Program Studi Teknik Elektronika, Politeknik Negeri Malang: rekap kelas dan CPMK (rubrik 0–4 per kriteria), DPA, dan bimbingan proyek akhir D3/D4 dengan logbook dan nilai pembimbing.
 
-CPMK, IK, CPL, dan bobot mengikuti master dari [RPS Builder](https://github.com/risdhayanti-xabeemom/rps-builder-pste). Dosen memilih mata kuliah, lalu hanya mencocokkan bobot tiap CPMK ke komponen penilaian.
+CPMK, IK, CPL, dan bobot mengikuti master dari [RPS Builder](https://rps-builder-pste.streamlit.app/) (kode: [GitHub](https://github.com/risdhayanti-xabeemom/rps-builder-pste)). Dosen memilih mata kuliah, lalu hanya mencocokkan bobot tiap CPMK ke komponen penilaian.
 
 ## Akses dosen dan mahasiswa
 
