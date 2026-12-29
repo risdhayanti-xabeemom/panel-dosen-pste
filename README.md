@@ -4,17 +4,20 @@ Aplikasi Streamlit untuk dosen Program Studi Teknik Elektronika, Politeknik Nege
 
 CPMK, IK, CPL, dan bobot mengikuti master dari [RPS Builder](https://github.com/risdhayanti-xabeemom/rps-builder-pste). Dosen memilih mata kuliah, lalu hanya mencocokkan bobot tiap CPMK ke komponen penilaian.
 
-## Penyimpanan
+## Akses dosen dan mahasiswa
 
-- **Tanpa konfigurasi:** data tersimpan di peramban tiap dosen; cadangan dikirim ke Google Sheets milik dosen (tab Data & Cadangan).
-- **Dengan Supabase:** dosen masuk dengan email dan kata sandi, data tersimpan di cloud per akun dan dilindungi RLS.
+- **Dosen** login dengan email dan kata sandi (Supabase). Data kelas, DPA, nilai, dan bimbingan tersimpan di akun masing-masing dan tidak terlihat dosen lain.
+- **Mahasiswa tidak perlu akun.** Di halaman detail mahasiswa proyek akhir, dosen menyalin **tautan pribadi** lalu mengirimkannya (WhatsApp/email). Dengan tautan itu mahasiswa melihat progres, menulis logbook, dan membalas tanggapan dosen. Nilai pembimbing tidak ditampilkan ke mahasiswa.
+- Tautan bisa dicabut kapan saja dengan **Buat tautan baru**. Siapa pun yang memegang tautan dapat membukanya, jadi jangan dibagikan ke orang lain.
+- **Tanpa Supabase:** tidak ada login dan tidak ada tautan mahasiswa. Data tersimpan di peramban satu perangkat saja, dan aplikasi menampilkan peringatan.
 
 ## Mengaktifkan Supabase
 
-1. Buat proyek di supabase.com, lalu jalankan `supabase/schema.sql` di SQL Editor.
-2. Authentication → Providers → Email aktif. Untuk percobaan cepat, matikan *Confirm email*.
-3. Settings → API: salin **Project URL** dan **anon public key**.
-4. Streamlit Community Cloud → app → Settings → Secrets:
+1. Buat proyek di supabase.com, lalu jalankan seluruh isi `supabase/schema.sql` di SQL Editor.
+2. Authentication → Providers → Email aktif. Pertahankan *Confirm email* menyala agar akun dosen memakai email yang benar-benar dimiliki.
+3. Authentication → URL Configuration → *Site URL*: isi alamat aplikasi Streamlit Anda (agar tautan konfirmasi email membuka aplikasi).
+4. Settings → API: salin **Project URL** dan **anon public key**.
+5. Streamlit Community Cloud → app → Settings → Secrets:
 
 ```toml
 [supabase]
@@ -22,7 +25,9 @@ url = "https://xxxx.supabase.co"
 anon_key = "eyJ..."
 ```
 
-Jangan memakai `service_role key`. RLS membatasi tiap akun pada datanya sendiri.
+Jangan memakai `service_role key`. Setelah semua dosen mendaftar, Anda dapat mematikan pendaftaran baru di Authentication → Sign In / Providers → *Allow new users to sign up*.
+
+Catatan keamanan: tabel hanya dapat diakses akun dosen pemiliknya (RLS). Mahasiswa hanya bisa memanggil dua fungsi (`pdte_mhs_get`, `pdte_log_put`) dengan token pribadi; fungsi itu hanya mengizinkan menambah entri logbook baru dan balasan miliknya.
 
 ## Cadangan ke Google Sheets
 

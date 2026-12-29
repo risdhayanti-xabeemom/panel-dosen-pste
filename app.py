@@ -32,10 +32,19 @@ def render_panel_dosen() -> None:
     config = supabase_config()
     if config:
         # Hanya anon key (publik, dibatasi RLS) yang pernah masuk ke halaman.
+        token = st.query_params.get("m", "")
+        if token:
+            config["m"] = str(token)  # tautan pribadi mahasiswa
+        try:
+            config["base"] = str(st.context.url).split("?")[0]
+        except Exception:
+            pass
         html = html.replace(MARKER, json.dumps(config).replace("<", "\\u003c"), 1)
-        st.caption("Penyimpanan: Supabase (masuk dengan email dosen).")
     else:
-        st.caption("Penyimpanan: peramban perangkat ini. Unduh cadangan secara berkala.")
+        st.warning(
+            "Login dosen dan tautan mahasiswa belum aktif karena Supabase belum dihubungkan "
+            "(isi Secrets `[supabase]`, lihat README). Saat ini data hanya tersimpan di peramban ini."
+        )
     components.html(html, height=1500, scrolling=True)
 
 

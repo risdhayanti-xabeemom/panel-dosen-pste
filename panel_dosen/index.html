@@ -49,7 +49,7 @@ textarea{width:100%;min-height:54px}input.n{width:64px}input:focus,select:focus,
 <body>
 <header>
   <div><h1>Panel Dosen</h1><small id="sub">Program Studi Teknik Elektronika · Politeknik Negeri Malang</small></div>
-  <div class="row"><span id="role" class="pill p-n"></span>
+  <div class="row"><span id="role" class="pill p-n"></span><button class="btn sm" id="lo" data-act="logout" style="display:none">Keluar</button>
   <a class="btn gh" id="rps" href="https://github.com/risdhayanti-xabeemom/rps-builder-pste" target="_blank" rel="noopener">⚙ RPS Builder ↗</a></div>
 </header>
 <nav id="nav"></nav>
@@ -75,41 +75,75 @@ const letter=n=>n==null?"–":n>=85?"A":n>=80?"A-":n>=75?"B+":n>=70?"B":n>=65?"B
 const LDB=(()=>{let store={},ok=true;
  try{localStorage.setItem("pdte-t","1");localStorage.removeItem("pdte-t");store=JSON.parse(localStorage.getItem("pdte-db-v1")||"{}")}catch(e){ok=false;store={}}
  const subs=[],clone=o=>JSON.parse(JSON.stringify(o)),depth=p=>p.split("/").length;
+ const hook=p=>{if(p.startsWith("log/")&&typeof CLOUD!=="undefined"&&CLOUD.on)CLOUD.logSync(p)};
  function persist(){if(typeof CLOUD!=="undefined"&&CLOUD.on)CLOUD.push();if(!ok)return;try{localStorage.setItem("pdte-db-v1",JSON.stringify(store))}catch(e){ok=false;S.err="Penyimpanan peramban penuh atau tidak tersedia. Unduh cadangan sekarang.";draw()}}
  function docs(p){return Object.keys(store).filter(k=>k.startsWith(p+"/")&&depth(k)===depth(p)+1).map(k=>({id:k.split("/").pop(),exists:true,data:()=>clone(store[k]),metadata:{fromCache:false}}))}
  function fire(){subs.forEach(s=>{if(s.doc)s.cb({id:s.p.split("/").pop(),exists:s.p in store,data:()=>store[s.p]&&clone(store[s.p]),metadata:{fromCache:false}});else s.cb({docs:docs(s.p),metadata:{fromCache:false}})})}
  const merge=(a,b)=>{for(const k in b){if(b[k]&&typeof b[k]==="object"&&!Array.isArray(b[k])){if(!a[k]||typeof a[k]!=="object")a[k]={};merge(a[k],b[k])}else a[k]=b[k]}};
- const ref=p=>({path:p,id:p.split("/").pop(),async get(){const d=store[p];return{exists:!!d,data:()=>d&&clone(d)}},async set(d){store[p]=clone(d);persist();fire()},async update(d){if(!store[p])throw new Error("Data tidak ditemukan");merge(store[p],clone(d));persist();fire()},async delete(){delete store[p];persist();fire()},onSnapshot(cb){subs.push({p,cb,doc:1});setTimeout(fire,0);return()=>{}}});
+ const ref=p=>({path:p,id:p.split("/").pop(),async get(){const d=store[p];return{exists:!!d,data:()=>d&&clone(d)}},async set(d){store[p]=clone(d);persist();hook(p);fire()},async update(d){if(!store[p])throw new Error("Data tidak ditemukan");merge(store[p],clone(d));persist();hook(p);fire()},async delete(){delete store[p];persist();hook(p);fire()},onSnapshot(cb){subs.push({p,cb,doc:1});setTimeout(fire,0);return()=>{}}});
  const col=p=>({onSnapshot(cb){subs.push({p,cb});setTimeout(fire,0);return()=>{}},doc:i=>ref(p+"/"+i)});
- return{doc:ref,collection:col,persistent:()=>ok,dump:()=>clone(store),replace:o=>{store=clone(o||{});if(ok)try{localStorage.setItem("pdte-db-v1",JSON.stringify(store))}catch(e){}fire()}}})();
+ return{doc:ref,collection:col,persistent:()=>ok,dump:()=>{const o={};for(const k in store)if(!k.startsWith("log/"))o[k]=clone(store[k]);return o},raw:p=>store[p]?clone(store[p]):null,keys:pre=>Object.keys(store).filter(k=>k.startsWith(pre)),mutate:fn=>{fn(store);if(ok)try{localStorage.setItem("pdte-db-v1",JSON.stringify(store))}catch(e){}fire()},replace:o=>{store=clone(o||{});if(ok)try{localStorage.setItem("pdte-db-v1",JSON.stringify(store))}catch(e){}fire()}}})();
 
-/* ---------- sinkronisasi Supabase (opsional) ---------- */
+/* ---------- Supabase: login dosen + tautan mahasiswa ---------- */
 window.PDTE_CFG=window.PDTE_CFG||/*__PDTE_CFG__*/{};
-const CLOUD=(()=>{const C=window.PDTE_CFG||{};const on=!!(C.url&&C.key);let sess=null,timer=null,busy=false,again=false;
+const rtok=()=>{const a=new Uint8Array(18);crypto.getRandomValues(a);return Array.from(a,b=>b.toString(36).padStart(2,"0")).join("").slice(0,32)};
+const CLOUD=(()=>{const C=window.PDTE_CFG||{};const on=!!(C.url&&C.key);let sess=null,timer=null,busy=false,again=false,pend=0;const o={on:false,enabled:on,cfg:C};
  const LS=k=>{try{return localStorage.getItem(k)}catch(e){return null}},SS=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
- const H=(tok)=>({apikey:C.key,Authorization:"Bearer "+(tok||C.key),"Content-Type":"application/json"});
+ const H=(tok,x)=>({apikey:C.key,Authorization:"Bearer "+(tok||C.key),"Content-Type":"application/json",...(x||{})});
  async function auth(path,body){const r=await fetch(C.url+"/auth/v1/"+path,{method:"POST",headers:H(),body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error_description||j.msg||j.message||("Gagal ("+r.status+")"));return j}
  function keep(j){if(j&&j.access_token&&j.user){sess={tok:j.access_token,ref:j.refresh_token,uid:j.user.id,email:j.user.email,exp:Date.now()+((j.expires_in||3600)-60)*1000};SS("pdte-sess",JSON.stringify(sess));return true}return false}
  async function fresh(){if(!sess)return null;if(Date.now()<sess.exp)return sess.tok;const j=await auth("token?grant_type=refresh_token",{refresh_token:sess.ref});if(!keep(j))throw new Error("Sesi berakhir");return sess.tok}
- async function pull(){const tok=await fresh();const r=await fetch(C.url+"/rest/v1/pdte_store?select=data,updated_at&limit=1",{headers:H(tok)});if(!r.ok)throw new Error("Gagal membaca data ("+r.status+"). Pastikan tabel Supabase sudah dibuat.");const a=await r.json();return a[0]||null}
- async function pushNow(){if(busy){again=true;return}busy=true;try{const tok=await fresh();const r=await fetch(C.url+"/rest/v1/pdte_store?on_conflict=user_id",{method:"POST",headers:{...H(tok),Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:sess.uid,data:LDB.dump(),updated_at:new Date().toISOString()})});if(!r.ok)throw new Error("HTTP "+r.status);S.sync="Tersimpan di Supabase "+new Date().toLocaleTimeString("id-ID");S.syncErr=""}catch(e){S.syncErr="Gagal sinkron: "+(e.message||e)}finally{busy=false;if(again){again=false;pushNow()}else{const el=document.getElementById("syncst");if(el)el.textContent=S.syncErr||S.sync||""}}}
+ async function rest(path,opt){const tok=await fresh();const r=await fetch(C.url+"/rest/v1/"+path,{...opt,headers:H(tok,opt&&opt.prefer?{Prefer:opt.prefer}:{})});if(!r.ok)throw new Error("HTTP "+r.status);return r.status===204||r.status===201?null:r.json().catch(()=>null)}
+ const strip=d=>{const c=JSON.parse(JSON.stringify(d));return c};
+ /* data utama (blob per dosen) */
+ async function pull(){const a=await rest("pdte_store?select=data,updated_at&limit=1");return a&&a[0]||null}
+ async function pushNow(){if(busy){again=true;return}busy=true;try{
+   ensureTokens();
+   await rest("pdte_store?on_conflict=user_id",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:JSON.stringify({user_id:sess.uid,data:LDB.dump(),updated_at:new Date().toISOString()})});
+   const rows=[];LDB.keys("mhs/").forEach(k=>{const m=LDB.raw(k);if(m&&m.type!=="dpa"&&m.tk)rows.push({dosen_id:sess.uid,mhs_id:k.slice(4),token:m.tk,data:{name:m.name,nim:m.nim,type:m.type,judul:m.judul||"",ms:m.ms||{},mulai:m.mulai||""},updated_at:new Date().toISOString()})});
+   if(rows.length)await rest("pdte_siswa?on_conflict=dosen_id,mhs_id",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:JSON.stringify(rows)});
+   const ids=rows.map(r=>'"'+r.mhs_id+'"').join(",");await rest("pdte_siswa?dosen_id=eq."+sess.uid+"&mhs_id=not.in.("+(ids||'"-"')+")",{method:"DELETE"});
+   S.sync="Tersimpan di Supabase "+new Date().toLocaleTimeString("id-ID");S.syncErr=""}catch(e){S.syncErr="Gagal sinkron: "+(e.message||e)}finally{busy=false;if(again){again=false;pushNow()}else{const el=document.getElementById("syncst");if(el)el.textContent=S.syncErr||S.sync||""}}}
+ function ensureTokens(){LDB.keys("mhs/").forEach(k=>{const m=LDB.raw(k);if(m&&m.type!=="dpa"&&!m.tk){const d=LDB.raw(k);d.tk=rtok();LDB.mutate(st=>{st[k]=d})}})}
  function push(){clearTimeout(timer);timer=setTimeout(pushNow,1200)}
+ /* logbook (tabel bersama dosen-mahasiswa) */
+ async function logSync(path){const id=path.slice(4);pend++;try{const d=LDB.raw(path);
+   if(!d)await rest("pdte_logbook?dosen_id=eq."+sess.uid+"&id=eq."+encodeURIComponent(id),{method:"DELETE"});
+   else await rest("pdte_logbook?on_conflict=dosen_id,id",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:JSON.stringify({dosen_id:sess.uid,id,mhs_id:d.mhsId||"",data:d,updated_at:new Date().toISOString()})})}
+  catch(e){S.syncErr="Gagal sinkron logbook: "+(e.message||e)}finally{pend--}}
+ async function pullLogs(){if(pend>0||!o.on)return;try{const a=await rest("pdte_logbook?dosen_id=eq."+sess.uid+"&select=id,data");if(!a||pend>0)return;const rem={};a.forEach(r=>rem["log/"+r.id]=r.data);
+   const loc=LDB.keys("log/");const sj=v=>JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.keys(x).sort().reduce((m,y)=>(m[y]=x[y],m),{}):x);const diff=Object.keys(rem).some(k=>sj(rem[k])!==sj(LDB.raw(k)))||loc.some(k=>!(k in rem));
+   if(diff)LDB.mutate(st=>{Object.keys(st).filter(k=>k.startsWith("log/")).forEach(k=>delete st[k]);Object.assign(st,rem)})}catch(e){}}
+ async function migrateLogs(){const a=await rest("pdte_logbook?dosen_id=eq."+sess.uid+"&select=id")||[];const have=new Set(a.map(r=>r.id));for(const k of LDB.keys("log/"))if(!have.has(k.slice(4)))await logSync(k)}
  function loginUI(msg){return new Promise(res=>{const m=document.getElementById("main");document.getElementById("nav").innerHTML="";
-  m.innerHTML=`<div class="card" style="max-width:420px;margin:24px auto"><h2>Masuk dosen</h2><div class="mut" style="margin-bottom:10px">Data Anda tersimpan aman di Supabase dan hanya dapat dibaca akun Anda. Belum punya akun? Isi email dan kata sandi (min. 6 karakter), lalu klik <b>Daftar</b>.</div>
+  m.innerHTML=`<div class="card" style="max-width:420px;margin:24px auto"><h2>Login Dosen</h2><div class="mut" style="margin-bottom:10px">Masuk untuk membuka data kelas, DPA, dan bimbingan Anda. Belum punya akun? Isi email dan kata sandi (min. 6 karakter), lalu klik <b>Daftar</b>. Mahasiswa tidak perlu akun: mereka membuka tautan pribadi dari dosen.</div>
   <div class="f" style="grid-template-columns:1fr"><div><label>Email</label><input id="c-em" type="email" autocomplete="username"></div><div><label>Kata sandi</label><input id="c-pw" type="password" autocomplete="current-password"></div></div>
-  <div class="row" style="margin-top:10px"><button class="btn pri" id="c-in">Masuk</button><button class="btn" id="c-up">Daftar</button></div><div id="c-msg" class="mut" style="margin-top:8px;color:var(--rose,#b4476b)">${msg||""}</div></div>`;
+  <div class="row" style="margin-top:10px"><button class="btn pri" id="c-in">Masuk</button><button class="btn" id="c-up">Daftar</button></div><div id="c-msg" class="mut" style="margin-top:8px;color:#b4476b">${msg||""}</div></div>`;
   const say=t=>document.getElementById("c-msg").textContent=t,get=()=>[document.getElementById("c-em").value.trim().toLowerCase(),document.getElementById("c-pw").value];
   const go=async(kind)=>{const [em,pw]=get();if(!em||pw.length<6){say("Isi email dan kata sandi (min. 6 karakter).");return}say("Memproses…");
    try{let j;if(kind==="up"){j=await auth("signup",{email:em,password:pw});if(!j.access_token){say("Akun dibuat. Buka email konfirmasi dari Supabase, klik tautannya, lalu klik Masuk.");return}}else j=await auth("token?grant_type=password",{email:em,password:pw});
     if(keep(j))res()}catch(e){say(e.message||String(e))}};
   document.getElementById("c-in").onclick=()=>go("in");document.getElementById("c-up").onclick=()=>go("up");document.getElementById("c-pw").onkeydown=e=>{if(e.key==="Enter")go("in")}})}
  async function gate(){if(!on)return;try{sess=JSON.parse(LS("pdte-sess")||"null")}catch(e){sess=null}
-  let msg="";for(;;){if(!sess)await loginUI(msg);try{const r=await pull();const last=LS("pdte-uid");
-    if(r&&r.data&&Object.keys(r.data).length){LDB.replace(r.data)}else if(last!==sess.uid){LDB.replace({})}
-    SS("pdte-uid",sess.uid);o_on();if(!r||!r.data||!Object.keys(r.data).length)pushNow();return}
+  let msg="";for(;;){if(!sess)await loginUI(msg);try{const r=await pull();const last=LS("pdte-uid");const has=r&&r.data&&Object.keys(r.data).length;
+    if(has)LDB.replace(r.data);else if(last!==sess.uid)LDB.replace({});
+    SS("pdte-uid",sess.uid);o.on=true;ensureTokens();await migrateLogs();await pullLogs();if(!has)pushNow();setInterval(pullLogs,15000);return}
    catch(e){sess=null;SS("pdte-sess",null);msg=e.message||String(e)}}}
  function logout(){SS("pdte-sess",null);SS("pdte-uid",null);location.reload()}
- const o={on:false,enabled:on,push,gate,logout,email:()=>sess&&sess.email};function o_on(){o.on=true}return o})();
+ Object.assign(o,{push,gate,logout,logSync,email:()=>sess&&sess.email});return o})();
+
+/* ---------- mode mahasiswa: tautan pribadi, tanpa login ---------- */
+const SDB=(()=>{const C=window.PDTE_CFG||{};let st={mhs:{},log:{}},tok="",subs=[];const clone=o=>JSON.parse(JSON.stringify(o));
+ const fire=()=>subs.forEach(x=>x.cb({docs:Object.entries(st[x.p]||{}).map(([id,d])=>({id,exists:true,data:()=>clone(d)}))}));
+ async function rpc(fn,args){const r=await fetch(C.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{apikey:C.key,Authorization:"Bearer "+C.key,"Content-Type":"application/json"},body:JSON.stringify(args)});
+  if(!r.ok){let m="";try{m=(await r.json()).message}catch(e){}throw new Error(m||("HTTP "+r.status))}const t=await r.text();return t?JSON.parse(t):null}
+ async function load(){const j=await rpc("pdte_mhs_get",{p_token:tok});if(!j)throw new Error("Tautan tidak valid atau sudah diganti. Minta tautan baru kepada dosen pembimbing.");
+  const {id,...md}=j.mhs;st.mhs={[id]:md};st.log={};(j.logs||[]).forEach(l=>st.log[l.id]=l.data);fire()}
+ const put=async(id,d)=>{try{await rpc("pdte_log_put",{p_token:tok,p_id:id,p_data:d});await load()}catch(e){S.err="Gagal menyimpan: "+(e.message||e);try{await load()}catch(x){}draw()}};
+ const doc=path=>{const [c,id]=path.split("/");return{async get(){return{exists:false,data:()=>null}},async set(d){if(c!=="log")return;st.log[id]=clone(d);fire();await put(id,d)},async update(d){if(c!=="log"||!st.log[id])return;st.log[id]={...st.log[id],...clone(d)};fire();await put(id,st.log[id])},async delete(){}}};
+ return{async init(t){tok=t;await load();setInterval(()=>load().catch(()=>{}),20000)},doc,collection:p=>({onSnapshot(cb){subs.push({p,cb});setTimeout(fire,0);return()=>{}}})}})();
+const STU_TOKEN=(window.PDTE_CFG&&window.PDTE_CFG.m)||new URLSearchParams(location.search).get("m")||"";
+function appBase(){const c=(window.PDTE_CFG||{}).base;if(c)return c;try{const u=new URL(window.parent.location.href);return u.origin+u.pathname}catch(e){}try{const u=new URL(location.href);if(u.protocol.startsWith("http"))return u.origin+u.pathname}catch(e){}return""}
 const LUSER={canEdit:async()=>true,id:async()=>"lokal",me:async()=>({id:"lokal",email:""})};
 function dl(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}
 
@@ -272,7 +306,7 @@ function vList(type){
   const L=byType(type);
   return `<div class="card"><h2>Tambah ${esc(TYPES[type])}</h2><div class="f">
    <div><label>NIM</label><input id="a-nim"></div><div><label>Nama</label><input id="a-name"></div>
-   ${type==="dpa"?`<div><label>Angkatan/Kelas</label><input id="a-kls" placeholder="mis. 2024 / 3A"></div>`:`<div style="grid-column:span 2"><label>Judul proyek akhir</label><input id="a-judul"></div>`}
+   ${type==="dpa"?`<div><label>Angkatan/Kelas</label><input id="a-kls" placeholder="mis. 2024 / 3A"></div>`:`<div style="grid-column:span 2"><label>Judul proyek akhir</label><input id="a-judul"></div><div style="grid-column:span 2"><label>Email mahasiswa (untuk login)</label><input id="a-email" type="email" placeholder="nama@student.polinema.ac.id"></div>`}
    </div><button class="btn pri" data-act="addmhs" data-type="${type}">+ Tambah</button></div>
   <div class="grid">${L.map(m=>{const p=prog(m),pw=pending(m.id),lg=logsOf(m.id)[0];const n=nilaiAkhir(m.id);
    return `<div class="card mc" data-act="open" data-id="${esc(m.id)}"><div class="row"><b class="sp">${esc(m.name)}</b>${pw?`<span class="pill p-wait">${pw} menunggu</span>`:""}</div>
@@ -297,12 +331,19 @@ function logForm(m){
    <button class="btn pri" data-act="addlog" data-id="${esc(m.id)}">Simpan</button></div>`;
 }
 
+function linkCard(m){
+  if(!CLOUD.enabled)return `<div class="card"><h2>Tautan mahasiswa</h2><div class="mut">Tautan pribadi untuk mahasiswa mengisi logbook memerlukan Supabase. Hubungkan Supabase di Secrets Streamlit (lihat README), lalu tautan muncul di sini.</div></div>`;
+  const base=appBase(),u=base&&m.tk?base+"?m="+m.tk:"";
+  return `<div class="card"><h2>Tautan mahasiswa</h2><div class="mut" style="margin-bottom:6px">Kirim tautan ini kepada ${esc(m.name)} (WhatsApp/email). Mahasiswa tanpa login dapat melihat progres, menulis logbook, dan membalas tanggapan Anda. Siapa pun yang memegang tautan ini bisa membukanya, jadi jangan dibagikan ke orang lain.</div>
+   ${u?`<input readonly value="${esc(u)}" onclick="this.select()"><div class="row" style="margin-top:6px"><button class="btn sm pri" data-act="copylink" data-u="${esc(u)}">Salin tautan</button><button class="btn sm" data-act="newtk" data-id="${esc(m.id)}">Buat tautan baru</button></div>`:`<div class="mut">${m.tk?"Alamat aplikasi tidak terdeteksi. Tautan: tambahkan <b>?m="+esc(m.tk)+"</b> di akhir alamat aplikasi.":"Menyiapkan tautan… tunggu beberapa detik lalu buka ulang halaman ini."}</div>`}</div>`;
+}
 function vDetail(m){
   const L=logsOf(m.id),p=prog(m),pa=m.type!=="dpa",s=(S.nilai[m.id]||{}).s||{},na=nilaiAkhir(m.id);
   const mf=(k,l,v)=>`<div><label>${l}</label><input data-f="mf" data-k="${k}" value="${esc(v||"")}"></div>`;
   return `<div class="row" style="margin-bottom:10px"><button class="btn" data-act="back">← Kembali</button><h2 class="sp" style="margin:0">${esc(m.name)} <span class="mut">${esc(m.nim)} · ${esc(TYPES[m.type])}</span></h2><button class="btn sm del" data-act="delmhs" data-id="${esc(m.id)}">Hapus mahasiswa</button></div>
-  <div class="card"><div class="f">${mf("name","Nama",m.name)}${mf("nim","NIM",m.nim)}${pa?mf("judul","Judul proyek akhir",m.judul):mf("kls","Angkatan/Kelas",m.kls)}${pa?mf("mulai","Mulai bimbingan",m.mulai):mf("ipk","IPK",m.ipk)}${pa?"":mf("sks","SKS tempuh",m.sks)}</div>
+  <div class="card"><div class="f">${mf("name","Nama",m.name)}${mf("nim","NIM",m.nim)}${pa?mf("judul","Judul proyek akhir",m.judul):mf("kls","Angkatan/Kelas",m.kls)}${pa?mf("mulai","Mulai bimbingan",m.mulai)+mf("em","Email mahasiswa (login)",m.em):mf("ipk","IPK",m.ipk)}${pa?"":mf("sks","SKS tempuh",m.sks)}</div>
    ${pa?"":`<label class="mut">Catatan akademik</label><textarea data-f="mf" data-k="catatan">${esc(m.catatan||"")}</textarea>`}</div>
+  ${pa?linkCard(m):""}
   ${pa?`<div class="grid"><div class="card"><h2>Progres mahasiswa · ${p}%</h2>${bar(p)}<div class="chk" style="margin-top:10px">${MS.map(([k,l])=>`<label><input type="checkbox" data-f="ms" data-k="${k}" ${(m.ms||{})[k]?"checked":""}> ${l}</label>`).join("")}</div>
    <div class="mut">${L.filter(l=>l.by==="mhs").length} entri logbook dari mahasiswa · ${pending(m.id)} menunggu tanggapan</div></div>
    <div class="card"><h2>Nilai pembimbing</h2>${NW.map(([k,l,b])=>`<div class="row" style="margin:4px 0"><span class="sp">${l} <span class="mut">${b}%</span></span><input class="n" data-f="ns" data-k="${k}" value="${s[k]==null?"":esc(s[k])}" placeholder="0-100"></div>`).join("")}
@@ -319,7 +360,7 @@ function vMhs(){
   }
   const m=S.mhs.find(x=>x.id===S.me);if(!m)return `<div class="card">Data bimbingan tidak ditemukan. <button class="btn" data-act="unpick">Pilih ulang</button></div>`;
   const p=prog(m),L=logsOf(m.id);
-  return `<div class="row" style="margin-bottom:10px"><h2 class="sp" style="margin:0">${esc(m.name)} <span class="mut">${esc(m.nim)}</span></h2>${S.auto?`<span class="pill p-ok">Masuk sebagai ${esc(S.email)}</span>`:`<button class="btn sm" data-act="unpick">Bukan saya</button>`}</div>
+  return `<div class="row" style="margin-bottom:10px"><h2 class="sp" style="margin:0">${esc(m.name)} <span class="mut">${esc(m.nim)}</span></h2>${S.auto?`<span class="pill p-ok">Tautan pribadi</span>`:`<button class="btn sm" data-act="unpick">Bukan saya</button>`}</div>
   <div class="card"><b>${esc(m.judul||"(judul belum diisi dosen)")}</b><div class="row" style="margin-top:8px"><span class="mut">Progres proyek akhir</span><b class="sp" style="text-align:right">${p}%</b></div>${bar(p,1)}
    <div class="chk" style="margin-top:8px">${MS.map(([k,l])=>`<label style="${(m.ms||{})[k]?"background:var(--mint);color:var(--mintd)":""}">${(m.ms||{})[k]?"✓":"○"} ${l}</label>`).join("")}</div></div>
   ${logForm(m)}<div class="card"><h2>Logbook saya (${L.length})</h2>${L.map(l=>logHtml(l,false,true)).join("")||'<span class="mut">Belum ada entri.</span>'}</div>`;
@@ -327,13 +368,14 @@ function vMhs(){
 
 const TABS=[["ringkasan","Ringkasan"],["kelas","Kelas & CPMK"],["dpa","DPA"],["d3","Proyek D3"],["d4","Proyek D4"],["data","Data & Cadangan"]];
 function render(){
-  $("role").textContent=CLOUD.enabled?(CLOUD.email()||"Cloud"):"Mode mandiri";$("role").style.display=S.db?"":"none";
+  $("role").textContent=S.stu?"Mahasiswa":CLOUD.enabled?(CLOUD.email()||"Dosen"):"Mode lokal";$("role").style.display=S.db?"":"none";$("rps").style.display=S.stu?"none":"";$("lo").style.display=(CLOUD.enabled&&CLOUD.on&&!S.stu)?"":"none";
   $("nav").innerHTML=S.dosen?TABS.map(([k,l])=>`<button data-act="tab" data-v="${k}" class="${S.tab===k?"on":""}">${l}</button>`).join(""):"";
   let h="";
   if(S.err)h+=`<div class="note">${esc(S.err)} <button class="btn sm" data-act="clrerr">Tutup</button></div>`;
-  if(!S.db){$("main").innerHTML=h+`<div class="card">Data tidak dapat dimuat. Buka aplikasi <b>lewat tautan aplikasinya di claude.ai</b> (di aplikasi Claude atau peramban yang sudah masuk), <b>bukan dari berkas index.html yang diunduh</b>. Berkas itu hanya kode tampilan; data dan tampilan dosen hanya hidup di tautan aplikasi. Jika sudah membuka lewat tautan dan masuk, minta dosen memberi akses <b>Contributor</b>.</div>`;return}
+  if(!S.db){$("main").innerHTML=h+`<div class="card">${esc(S.fatal||"Memuat…")}</div>`;return}
+  if(false){$("main").innerHTML=h+`<div class="card">Data tidak dapat dimuat. Buka aplikasi <b>lewat tautan aplikasinya di claude.ai</b> (di aplikasi Claude atau peramban yang sudah masuk), <b>bukan dari berkas index.html yang diunduh</b>. Berkas itu hanya kode tampilan; data dan tampilan dosen hanya hidup di tautan aplikasi. Jika sudah membuka lewat tautan dan masuk, minta dosen memberi akses <b>Contributor</b>.</div>`;return}
   if(!S.ready){$("main").innerHTML=h+`<div class="card">Memuat data…</div>`;return}
-  if(!S.dosen&&S.eh&&!S.auto){const am=S.mhs.find(x=>x.eh&&x.eh===S.eh);if(am){S.me=am.id;S.auto=true}}
+  if(S.stu){S.auto=true;if(!S.me&&S.mhs[0])S.me=S.mhs[0].id}
   if(!S.dosen)h+=vMhs();
   else if(S.sel){const m=S.mhs.find(x=>x.id===S.sel);h+=m?vDetail(m):vList(S.tab)}
   else h+=S.tab==="data"?vData():S.tab==="ringkasan"?vRingkasan():S.tab==="kelas"?vKelas():vList(S.tab);
@@ -358,8 +400,10 @@ const ACT={
   delrub(){const k=K(),t=k&&(k.tasks.find(x=>x.id===S.task)||k.tasks[0]);if(t&&confirm("Matikan rubrik? Skor kriteria tersimpan, tetapi nilai komponen kembali memakai input 0–100."))setTasks(k,a=>{a.find(y=>y.id===t.id).crit=[]})},
   addtask(){const k=K(),n=val("nt-name");if(k&&n)setTasks(k,t=>t.push({id:nid("t"),name:n,map:{}}))},
   deltask(e){const k=K();if(k&&confirm("Hapus komponen ini?"))setTasks(k,t=>{const i=t.findIndex(x=>x.id===e.dataset.id);if(i>=0)t.splice(i,1)})},
+  newtk(e){if(confirm("Buat tautan baru? Tautan lama langsung tidak berlaku."))upd("mhs/"+e.dataset.id,{tk:rtok()})},
+  copylink(e){const u=e.dataset.u;(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>{S.err="";e.textContent="Tersalin ✓"},()=>prompt("Salin tautan ini:",u))},
   addmhs(e){const t=e.dataset.type,nim=val("a-nim"),name=val("a-name"),em=normE(val("a-email")),judul=val("a-judul"),kls=val("a-kls");if(!nim||!name)return;
-    const id=nid("m");(async()=>{const eh=em?await sha(em):"";await setDoc("mhs/"+id,{type:t,nim,name,judul,kls,eh:eh||"",ms:{},at:Date.now()});if(em)await setDoc("kontak/"+id,{email:em})})()},
+    setDoc("mhs/"+nid("m"),{type:t,nim,name,judul,kls,em,ms:{},tk:rtok(),at:Date.now()})},
   backup(){doBackup()},restoregs(){doRestoreGs()},csv(){exportCsv()},logout(){CLOUD.logout()},
   delmhs(e){if(!confirm("Hapus mahasiswa ini beserta logbook & nilainya?"))return;const id=e.dataset.id;S.sel=null;
     S.log.filter(l=>l.mhsId===id).forEach(l=>del("log/"+l.id));del("nilai/"+id);del("kontak/"+id);del("mhs/"+id)},
@@ -382,7 +426,7 @@ document.addEventListener("click",e=>{const t=e.target.closest("[data-act]");if(
 document.addEventListener("change",e=>{
   const t=e.target,f=t.dataset.f;if(!f||!S.db)return;const m=S.mhs.find(x=>x.id===S.sel);
   if(f==="mem"&&m){(async()=>{const em=normE(t.value);if(!em){await upd("mhs/"+m.id,{eh:""});await del("kontak/"+m.id);return}const eh=await sha(em);await upd("mhs/"+m.id,{eh:eh||""});await setDoc("kontak/"+m.id,{email:em})})()}
-  else if(f==="mf"&&m)upd("mhs/"+m.id,{[t.dataset.k]:t.value.trim()});
+  else if(f==="mf"&&m)upd("mhs/"+m.id,{[t.dataset.k]:t.dataset.k==="em"?normE(t.value):t.value.trim()});
   else if(f==="ms"&&m)upd("mhs/"+m.id,{ms:{[t.dataset.k]:t.checked}});
   else if(f==="ns"&&m){const v=t.value.trim()===""?null:Math.max(0,Math.min(100,num(t.value)??0));setDoc("nilai/"+m.id,{s:{...((S.nilai[m.id]||{}).s||{}),[t.dataset.k]:v}})}
   else if(f==="ktask"){S.task=t.value;render()}
@@ -401,8 +445,12 @@ document.addEventListener("change",e=>{
   render();
   try{S.mk=JSON.parse($("mkdata").textContent)}catch(e){S.err="Katalog RPS gagal dimuat."}
   if(!LDB.persistent())S.err="Penyimpanan peramban tidak tersedia pada cara membuka ini. Data hanya sementara; buka lewat alamat https (misalnya GitHub Pages) dan unduh cadangan secara rutin.";
-  if(CLOUD.enabled)await CLOUD.gate();
-  const db=LDB,user=LUSER;
+  let db=LDB,user=LUSER;
+  if(STU_TOKEN){S.stu=true;
+    if(!CLOUD.enabled){S.fatal="Tautan mahasiswa memerlukan koneksi Supabase yang belum aktif pada aplikasi ini.";S.db=null;render();return}
+    try{await SDB.init(STU_TOKEN);db=SDB;user={canEdit:async()=>false,id:async()=>null,me:async()=>({email:""})}}
+    catch(e){S.fatal=e.message||"Tautan tidak dapat dibuka.";S.db=null;render();return}
+  }else if(CLOUD.enabled)await CLOUD.gate();
   S.db=db;S.user=user;
   if(!db){render();return}
   S.dosen=(await user?.canEdit?.())===true;
