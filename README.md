@@ -13,10 +13,11 @@ CPMK, IK, CPL, dan bobot mengikuti master dari [RPS Builder](https://rps-builder
 
 ## Dokumen, ujian, dan penguji
 
-- **Mahasiswa** mengunggah dokumen (maks. 10 MB) lewat tautan pribadinya, ditujukan ke pembimbing atau ke penguji pada ujian tertentu, lalu mengunggah revisi setelah ditanggapi.
-- **Pembimbing** menjadwalkan ujian proposal/ujian akhir di halaman detail mahasiswa dan memasukkan email akun dosen penguji. Pembimbing melihat nilai semua penguji dan rata-ratanya.
-- **Penguji** login dengan email yang sama, membuka tab **Menguji**, mengunduh dan menanggapi dokumen ujian, serta mengisi nilai. Penguji hanya melihat dokumen ujian yang diujinya dan nilainya sendiri. Nilai ujian tidak ditampilkan ke mahasiswa.
-- Hak penguji ditentukan oleh email akun, jadi *Confirm email* di Supabase harus tetap menyala.
+Setiap akun dosen dapat berperan sebagai pembimbing (tab Proyek D3/D4) dan penguji (tab **Menguji**).
+
+- **Penguji** menambahkan sendiri mahasiswa yang diujinya, tanpa didaftarkan pembimbing, lalu mengisi jadwal dan nilai ujian proposal/ujian akhir. Penguji mengirim tautan pribadi agar mahasiswa mengunggah naskah dan revisi kepadanya.
+- **Mahasiswa** mengunggah dokumen (maks. 10 MB) lewat tautan dari pembimbing atau tautan dari penguji. Dokumen hanya terlihat oleh dosen pemilik tautan. Nilai ujian tidak ditampilkan ke mahasiswa.
+- Data dan nilai pembimbing dan penguji terpisah; masing-masing hanya terlihat di akunnya.
 - **Pemasangan lama:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor. Skrip aman dijalankan berulang dan tidak menghapus data.
 - Berkas disimpan di bucket privat `pdte-docs`. Berkas tidak ikut dalam cadangan Google Sheets.
 
