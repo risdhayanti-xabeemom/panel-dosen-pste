@@ -306,7 +306,7 @@ function vList(type){
   const L=byType(type);
   return `<div class="card"><h2>Tambah ${esc(TYPES[type])}</h2><div class="f">
    <div><label>NIM</label><input id="a-nim"></div><div><label>Nama</label><input id="a-name"></div>
-   ${type==="dpa"?`<div><label>Angkatan/Kelas</label><input id="a-kls" placeholder="mis. 2024 / 3A"></div>`:`<div style="grid-column:span 2"><label>Judul proyek akhir</label><input id="a-judul"></div><div style="grid-column:span 2"><label>Email mahasiswa (untuk login)</label><input id="a-email" type="email" placeholder="nama@student.polinema.ac.id"></div>`}
+   ${type==="dpa"?`<div><label>Angkatan/Kelas</label><input id="a-kls" placeholder="mis. 2024 / 3A"></div>`:`<div style="grid-column:span 2"><label>Judul proyek akhir</label><input id="a-judul"></div><div style="grid-column:span 2"><label>Email mahasiswa (opsional, untuk kontak)</label><input id="a-email" type="email" placeholder="nama@student.polinema.ac.id"></div>`}
    </div><button class="btn pri" data-act="addmhs" data-type="${type}">+ Tambah</button></div>
   <div class="grid">${L.map(m=>{const p=prog(m),pw=pending(m.id),lg=logsOf(m.id)[0];const n=nilaiAkhir(m.id);
    return `<div class="card mc" data-act="open" data-id="${esc(m.id)}"><div class="row"><b class="sp">${esc(m.name)}</b>${pw?`<span class="pill p-wait">${pw} menunggu</span>`:""}</div>
@@ -341,7 +341,7 @@ function vDetail(m){
   const L=logsOf(m.id),p=prog(m),pa=m.type!=="dpa",s=(S.nilai[m.id]||{}).s||{},na=nilaiAkhir(m.id);
   const mf=(k,l,v)=>`<div><label>${l}</label><input data-f="mf" data-k="${k}" value="${esc(v||"")}"></div>`;
   return `<div class="row" style="margin-bottom:10px"><button class="btn" data-act="back">← Kembali</button><h2 class="sp" style="margin:0">${esc(m.name)} <span class="mut">${esc(m.nim)} · ${esc(TYPES[m.type])}</span></h2><button class="btn sm del" data-act="delmhs" data-id="${esc(m.id)}">Hapus mahasiswa</button></div>
-  <div class="card"><div class="f">${mf("name","Nama",m.name)}${mf("nim","NIM",m.nim)}${pa?mf("judul","Judul proyek akhir",m.judul):mf("kls","Angkatan/Kelas",m.kls)}${pa?mf("mulai","Mulai bimbingan",m.mulai)+mf("em","Email mahasiswa (login)",m.em):mf("ipk","IPK",m.ipk)}${pa?"":mf("sks","SKS tempuh",m.sks)}</div>
+  <div class="card"><div class="f">${mf("name","Nama",m.name)}${mf("nim","NIM",m.nim)}${pa?mf("judul","Judul proyek akhir",m.judul):mf("kls","Angkatan/Kelas",m.kls)}${pa?mf("mulai","Mulai bimbingan",m.mulai)+mf("em","Email mahasiswa (opsional)",m.em):mf("ipk","IPK",m.ipk)}${pa?"":mf("sks","SKS tempuh",m.sks)}</div>
    ${pa?"":`<label class="mut">Catatan akademik</label><textarea data-f="mf" data-k="catatan">${esc(m.catatan||"")}</textarea>`}</div>
   ${pa?linkCard(m):""}
   ${pa?`<div class="grid"><div class="card"><h2>Progres mahasiswa · ${p}%</h2>${bar(p)}<div class="chk" style="margin-top:10px">${MS.map(([k,l])=>`<label><input type="checkbox" data-f="ms" data-k="${k}" ${(m.ms||{})[k]?"checked":""}> ${l}</label>`).join("")}</div>
