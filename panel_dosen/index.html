@@ -89,7 +89,8 @@ window.PDTE_CFG=window.PDTE_CFG||/*__PDTE_CFG__*/{};
 const rtok=()=>{const a=new Uint8Array(18);crypto.getRandomValues(a);return Array.from(a,b=>b.toString(36).padStart(2,"0")).join("").slice(0,32)};
 const CLOUD=(()=>{const C=window.PDTE_CFG||{};const on=!!(C.url&&C.key);let sess=null,timer=null,busy=false,again=false,pend=0;const o={on:false,enabled:on,cfg:C};
  const LS=k=>{try{return localStorage.getItem(k)}catch(e){return null}},SS=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
- const H=(tok,x)=>({apikey:C.key,Authorization:"Bearer "+(tok||C.key),"Content-Type":"application/json",...(x||{})});
+ const NEWKEY=String(C.key||"").startsWith("sb_");
+ const H=(tok,x)=>({apikey:C.key,...((tok||!NEWKEY)?{Authorization:"Bearer "+(tok||C.key)}:{}),"Content-Type":"application/json",...(x||{})});
  async function auth(path,body){const r=await fetch(C.url+"/auth/v1/"+path,{method:"POST",headers:H(),body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error_description||j.msg||j.message||("Gagal ("+r.status+")"));return j}
  function keep(j){if(j&&j.access_token&&j.user){sess={tok:j.access_token,ref:j.refresh_token,uid:j.user.id,email:j.user.email,exp:Date.now()+((j.expires_in||3600)-60)*1000};SS("pdte-sess",JSON.stringify(sess));return true}return false}
  async function fresh(){if(!sess)return null;if(Date.now()<sess.exp)return sess.tok;const j=await auth("token?grant_type=refresh_token",{refresh_token:sess.ref});if(!keep(j))throw new Error("Sesi berakhir");return sess.tok}
@@ -135,7 +136,7 @@ const CLOUD=(()=>{const C=window.PDTE_CFG||{};const on=!!(C.url&&C.key);let sess
 /* ---------- mode mahasiswa: tautan pribadi, tanpa login ---------- */
 const SDB=(()=>{const C=window.PDTE_CFG||{};let st={mhs:{},log:{}},tok="",subs=[];const clone=o=>JSON.parse(JSON.stringify(o));
  const fire=()=>subs.forEach(x=>x.cb({docs:Object.entries(st[x.p]||{}).map(([id,d])=>({id,exists:true,data:()=>clone(d)}))}));
- async function rpc(fn,args){const r=await fetch(C.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{apikey:C.key,Authorization:"Bearer "+C.key,"Content-Type":"application/json"},body:JSON.stringify(args)});
+ async function rpc(fn,args){const r=await fetch(C.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{apikey:C.key,...(String(C.key).startsWith("sb_")?{}:{Authorization:"Bearer "+C.key}),"Content-Type":"application/json"},body:JSON.stringify(args)});
   if(!r.ok){let m="";try{m=(await r.json()).message}catch(e){}throw new Error(m||("HTTP "+r.status))}const t=await r.text();return t?JSON.parse(t):null}
  async function load(){const j=await rpc("pdte_mhs_get",{p_token:tok});if(!j)throw new Error("Tautan tidak valid atau sudah diganti. Minta tautan baru kepada dosen pembimbing.");
   const {id,...md}=j.mhs;st.mhs={[id]:md};st.log={};(j.logs||[]).forEach(l=>st.log[l.id]=l.data);fire()}
