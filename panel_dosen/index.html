@@ -308,6 +308,7 @@ function vList(type){
    <div><label>NIM</label><input id="a-nim"></div><div><label>Nama</label><input id="a-name"></div>
    ${type==="dpa"?`<div><label>Angkatan/Kelas</label><input id="a-kls" placeholder="mis. 2024 / 3A"></div>`:`<div style="grid-column:span 2"><label>Judul proyek akhir</label><input id="a-judul"></div><div style="grid-column:span 2"><label>Email mahasiswa (opsional, untuk kontak)</label><input id="a-email" type="email" placeholder="nama@student.polinema.ac.id"></div>`}
    </div><button class="btn pri" data-act="addmhs" data-type="${type}">+ Tambah</button></div>
+  ${type==="dpa"?`<div class="card"><h2>Impor mahasiswa DPA</h2><div class="mut">Dari berkas CSV atau Excel (.xlsx) dengan kolom <b>NIM</b>, <b>Nama</b>, dan (opsional) <b>Angkatan/Kelas</b>. Judul kolom boleh ada. NIM yang sudah terdaftar di DPA dilewati.</div><div class="row" style="margin-top:8px"><label class="btn pri" style="cursor:pointer">📄 Impor dari CSV / Excel…<input type="file" id="impfd" accept=".csv,.txt,.tsv,.xlsx" style="display:none"></label></div>${S.impd?`<div class="note" style="margin-top:8px;background:var(--mint);color:var(--mintd)">${esc(S.impd)}</div>`:""}</div>`:""}
   <div class="grid">${L.map(m=>{const p=prog(m),pw=pending(m.id),lg=logsOf(m.id)[0];const n=nilaiAkhir(m.id);
    return `<div class="card mc" data-act="open" data-id="${esc(m.id)}"><div class="row"><b class="sp">${esc(m.name)}</b>${pw?`<span class="pill p-wait">${pw} menunggu</span>`:""}</div>
    <div class="mut">${esc(m.nim)}${m.kls?" · "+esc(m.kls):""}</div>${type!=="dpa"?`<div style="margin:6px 0;min-height:20px">${esc(m.judul||"(judul belum diisi)")}</div><div class="row"><span class="mut">Progres</span><b class="sp" style="text-align:right">${p}%</b></div>${bar(p)}<div class="mut" style="margin-top:6px">Bimbingan terakhir: ${lg?esc(tgl(lg.tgl)):"belum ada"}${n!=null?` · Nilai ${fmt(n)} (${letter(n)})`:""}</div>`:`<div class="mut" style="margin-top:6px">IPK ${esc(m.ipk||"–")} · ${esc(m.sks||"–")} SKS<br>Konsultasi terakhir: ${lg?esc(tgl(lg.tgl)):"belum ada"}</div>`}</div>`}).join("")||'<div class="mut">Belum ada data.</div>'}</div>`;
@@ -448,6 +449,20 @@ async function readXlsx(buf){const u8=new Uint8Array(buf),dv=new DataView(buf);l
 document.addEventListener("change",async e=>{if(e.target.id!=="impf")return;const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;
   try{let rows;if(/\.xlsx$/i.test(f.name))rows=await readXlsx(await f.arrayBuffer());else if(/\.xls$/i.test(f.name))throw new Error("Format .xls lama tidak didukung. Simpan sebagai .xlsx atau CSV.");else rows=parseCsv(await f.text());
     importRows(pickCols(rows))}catch(x){S.impmsg="Gagal membaca berkas: "+(x.message||x);render()}});
+
+function dpaRows(rows){const h=rows[0]||[];const f=re=>h.findIndex(x=>re.test(String(x)));
+  const ni=f(/^\s*(nim|npm|nrp|no\.?\s*induk)/i),nm=f(/nama|name/i),kl=f(/angkatan|kelas|class/i);
+  if(ni>=0&&nm>=0)return rows.slice(1).map(r=>({nim:r[ni],name:r[nm],kls:kl>=0?r[kl]:""}));
+  const head=h.length&&!/\d{5,}/.test(String(h[0]))&&!/\d{5,}/.test(String(h[1]||""));
+  return (head?rows.slice(1):rows).map(r=>({nim:r[0],name:r[1],kls:r[2]||""}))}
+async function importDpa(rows){const have=new Set(S.mhs.filter(m=>m.type==="dpa").map(m=>String(m.nim)));let add=0,skip=0,bad=0;const jobs=[];
+  dpaRows(rows).forEach(r=>{const nim=String(r.nim??"").trim(),name=String(r.name??"").trim(),kls=String(r.kls??"").trim();if(!nim||!name){bad++;return}if(have.has(nim)){skip++;return}have.add(nim);add++;
+   jobs.push(setDoc("mhs/"+nid("m"),{type:"dpa",nim,name,kls,ms:{},at:Date.now()}))});
+  await Promise.all(jobs);
+  S.impd=add||skip?add+" mahasiswa DPA ditambahkan"+(skip?", "+skip+" dilewati karena NIM sudah ada":"")+(bad?", "+bad+" baris kosong/tidak lengkap diabaikan":"")+".":"Tidak ada baris NIM dan nama yang dapat dibaca.";render()}
+document.addEventListener("change",async e=>{if(e.target.id!=="impfd")return;const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;
+  try{let rows;if(/\.xlsx$/i.test(f.name))rows=await readXlsx(await f.arrayBuffer());else if(/\.xls$/i.test(f.name))throw new Error("Format .xls lama tidak didukung. Simpan sebagai .xlsx atau CSV.");else rows=parseCsv(await f.text());
+    await importDpa(rows)}catch(x){S.impd="Gagal membaca berkas: "+(x.message||x);render()}});
 document.addEventListener("click",e=>{const t=e.target.closest("[data-act]");if(!t||!ACT[t.dataset.act])return;
   if(t.tagName==="BUTTON"&&t.closest(".mc"))e.stopPropagation();
   ACT[t.dataset.act](t);render()});
