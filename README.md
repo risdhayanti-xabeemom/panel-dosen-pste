@@ -11,6 +11,15 @@ CPMK, IK, CPL, dan bobot mengikuti master dari [RPS Builder](https://rps-builder
 - Tautan bisa dicabut kapan saja dengan **Buat tautan baru**. Siapa pun yang memegang tautan dapat membukanya, jadi jangan dibagikan ke orang lain.
 - **Tanpa Supabase:** tidak ada login dan tidak ada tautan mahasiswa. Data tersimpan di peramban satu perangkat saja, dan aplikasi menampilkan peringatan.
 
+## Dokumen, ujian, dan penguji
+
+- **Mahasiswa** mengunggah dokumen (maks. 10 MB) lewat tautan pribadinya, ditujukan ke pembimbing atau ke penguji pada ujian tertentu, lalu mengunggah revisi setelah ditanggapi.
+- **Pembimbing** menjadwalkan ujian proposal/ujian akhir di halaman detail mahasiswa dan memasukkan email akun dosen penguji. Pembimbing melihat nilai semua penguji dan rata-ratanya.
+- **Penguji** login dengan email yang sama, membuka tab **Menguji**, mengunduh dan menanggapi dokumen ujian, serta mengisi nilai. Penguji hanya melihat dokumen ujian yang diujinya dan nilainya sendiri. Nilai ujian tidak ditampilkan ke mahasiswa.
+- Hak penguji ditentukan oleh email akun, jadi *Confirm email* di Supabase harus tetap menyala.
+- **Pemasangan lama:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor. Skrip aman dijalankan berulang dan tidak menghapus data.
+- Berkas disimpan di bucket privat `pdte-docs`. Berkas tidak ikut dalam cadangan Google Sheets.
+
 ## Mengaktifkan Supabase
 
 1. Buat proyek di supabase.com, lalu jalankan seluruh isi `supabase/schema.sql` di SQL Editor.
@@ -27,7 +36,7 @@ anon_key = "eyJ..."
 
 Jangan memakai `service_role key`. Setelah semua dosen mendaftar, Anda dapat mematikan pendaftaran baru di Authentication → Sign In / Providers → *Allow new users to sign up*.
 
-Catatan keamanan: tabel hanya dapat diakses akun dosen pemiliknya (RLS). Mahasiswa hanya bisa memanggil dua fungsi (`pdte_mhs_get`, `pdte_log_put`) dengan token pribadi; fungsi itu hanya mengizinkan menambah entri logbook baru dan balasan miliknya.
+Catatan keamanan: tabel hanya dapat diakses akun dosen pemiliknya (RLS). Mahasiswa hanya bisa memanggil fungsi `pdte_mhs_get`, `pdte_log_put`, dan `pdte_dok_put` dengan token pribadi; fungsi itu hanya mengizinkan menambah entri logbook, dokumen, dan balasan miliknya.
 
 ## Cadangan ke Google Sheets
 

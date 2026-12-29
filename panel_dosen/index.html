@@ -94,7 +94,7 @@ const CLOUD=(()=>{const C=window.PDTE_CFG||{};const on=!!(C.url&&C.key);let sess
  async function auth(path,body){const r=await fetch(C.url+"/auth/v1/"+path,{method:"POST",headers:H(),body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error_description||j.msg||j.message||("Gagal ("+r.status+")"));return j}
  function keep(j){if(j&&j.access_token&&j.user){sess={tok:j.access_token,ref:j.refresh_token,uid:j.user.id,email:j.user.email,exp:Date.now()+((j.expires_in||3600)-60)*1000};SS("pdte-sess",JSON.stringify(sess));return true}return false}
  async function fresh(){if(!sess)return null;if(Date.now()<sess.exp)return sess.tok;const j=await auth("token?grant_type=refresh_token",{refresh_token:sess.ref});if(!keep(j))throw new Error("Sesi berakhir");return sess.tok}
- async function rest(path,opt){const tok=await fresh();const r=await fetch(C.url+"/rest/v1/"+path,{...opt,headers:H(tok,opt&&opt.prefer?{Prefer:opt.prefer}:{})});if(!r.ok)throw new Error("HTTP "+r.status);return r.status===204||r.status===201?null:r.json().catch(()=>null)}
+ async function rest(path,opt){const tok=await fresh();const r=await fetch(C.url+"/rest/v1/"+path,{...opt,headers:H(tok,opt&&opt.prefer?{Prefer:opt.prefer}:{})});if(!r.ok){let m="";try{m=(await r.json()).message||""}catch(e){}throw new Error((m||"Gagal")+" (HTTP "+r.status+")")}return r.status===204||r.status===201?null:r.json().catch(()=>null)}
  const strip=d=>{const c=JSON.parse(JSON.stringify(d));return c};
  /* data utama (blob per dosen) */
  async function pull(){const a=await rest("pdte_store?select=data,updated_at&limit=1");return a&&a[0]||null}
@@ -128,21 +128,26 @@ const CLOUD=(()=>{const C=window.PDTE_CFG||{};const on=!!(C.url&&C.key);let sess
  async function gate(){if(!on)return;try{sess=JSON.parse(LS("pdte-sess")||"null")}catch(e){sess=null}
   let msg="";for(;;){if(!sess)await loginUI(msg);try{const r=await pull();const last=LS("pdte-uid");const has=r&&r.data&&Object.keys(r.data).length;
     if(has)LDB.replace(r.data);else if(last!==sess.uid)LDB.replace({});
-    SS("pdte-uid",sess.uid);o.on=true;ensureTokens();await migrateLogs();await pullLogs();if(!has)pushNow();setInterval(pullLogs,15000);return}
+    SS("pdte-uid",sess.uid);o.on=true;ensureTokens();await migrateLogs();await pullLogs();if(!has)pushNow();setInterval(pullLogs,15000);xsLoad();setInterval(xsLoad,15000);return}
    catch(e){sess=null;SS("pdte-sess",null);msg=e.message||String(e)}}}
  function logout(){SS("pdte-sess",null);SS("pdte-uid",null);location.reload()}
- Object.assign(o,{push,gate,logout,logSync,email:()=>sess&&sess.email});return o})();
+ Object.assign(o,{push,gate,logout,logSync,rest,fresh,H,uid:()=>sess&&sess.uid,email:()=>sess&&sess.email});return o})();
 
 /* ---------- mode mahasiswa: tautan pribadi, tanpa login ---------- */
-const SDB=(()=>{const C=window.PDTE_CFG||{};let st={mhs:{},log:{}},tok="",subs=[];const clone=o=>JSON.parse(JSON.stringify(o));
+const SDB=(()=>{const C=window.PDTE_CFG||{};let st={mhs:{},log:{}},tok="",subs=[],last="";const clone=o=>JSON.parse(JSON.stringify(o));
  const fire=()=>subs.forEach(x=>x.cb({docs:Object.entries(st[x.p]||{}).map(([id,d])=>({id,exists:true,data:()=>clone(d)}))}));
  async function rpc(fn,args){const r=await fetch(C.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{apikey:C.key,...(String(C.key).startsWith("sb_")?{}:{Authorization:"Bearer "+C.key}),"Content-Type":"application/json"},body:JSON.stringify(args)});
   if(!r.ok){let m="";try{m=(await r.json()).message}catch(e){}throw new Error(m||("HTTP "+r.status))}const t=await r.text();return t?JSON.parse(t):null}
  async function load(){const j=await rpc("pdte_mhs_get",{p_token:tok});if(!j)throw new Error("Tautan tidak valid atau sudah diganti. Minta tautan baru kepada dosen pembimbing.");
-  const {id,...md}=j.mhs;st.mhs={[id]:md};st.log={};(j.logs||[]).forEach(l=>st.log[l.id]=l.data);fire()}
+  const {id,...md}=j.mhs;st.mhs={[id]:md};st.log={};(j.logs||[]).forEach(l=>st.log[l.id]=l.data);S.sx={ujian:j.ujian||[],dok:j.dok||[]};const sig=JSON.stringify(j);if(sig!==last){last=sig;fire()}}
  const put=async(id,d)=>{try{await rpc("pdte_log_put",{p_token:tok,p_id:id,p_data:d});await load()}catch(e){S.err="Gagal menyimpan: "+(e.message||e);try{await load()}catch(x){}draw()}};
  const doc=path=>{const [c,id]=path.split("/");return{async get(){return{exists:false,data:()=>null}},async set(d){if(c!=="log")return;st.log[id]=clone(d);fire();await put(id,d)},async update(d){if(c!=="log"||!st.log[id])return;st.log[id]={...st.log[id],...clone(d)};fire();await put(id,st.log[id])},async delete(){}}};
- return{async init(t){tok=t;await load();setInterval(()=>load().catch(()=>{}),20000)},doc,collection:p=>({onSnapshot(cb){subs.push({p,cb});setTimeout(fire,0);return()=>{}}})}})();
+ async function upload(file,meta){const id=nid("dk");const safe=file.name.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g,"_").slice(-100);const path=(await shaHex(tok))+"/"+id+"-"+safe;
+  const h={apikey:C.key,"Content-Type":file.type||"application/octet-stream","x-upsert":"false"};if(!String(C.key).startsWith("sb_"))h.Authorization="Bearer "+C.key;
+  const r=await fetch(C.url+"/storage/v1/object/pdte-docs/"+path,{method:"POST",headers:h,body:file});if(!r.ok){let m="";try{const j=await r.json();m=j.message||j.error||""}catch(e){}throw new Error((m||"Unggah ditolak")+" (HTTP "+r.status+")")}
+  await rpc("pdte_dok_put",{p_token:tok,p_id:id,p_data:{jenis:meta.jenis,nama:file.name,path,size:file.size,catatan:meta.catatan||"",rev:meta.rev||""},p_ujian:meta.ujian||null});await load()}
+ async function balas(id,text){await rpc("pdte_dok_put",{p_token:tok,p_id:id,p_data:{balas:text},p_ujian:null});await load()}
+ return{upload,balas,async init(t){tok=t;await load();setInterval(()=>load().catch(()=>{}),20000)},doc,collection:p=>({onSnapshot(cb){subs.push({p,cb});setTimeout(fire,0);return()=>{}}})}})();
 const STU_TOKEN=(window.PDTE_CFG&&window.PDTE_CFG.m)||new URLSearchParams(location.search).get("m")||"";
 function appBase(){const c=(window.PDTE_CFG||{}).base;if(c)return c;try{const u=new URL(window.parent.location.href);return u.origin+u.pathname}catch(e){}try{const u=new URL(location.href);if(u.protocol.startsWith("http"))return u.origin+u.pathname}catch(e){}return""}
 const LUSER={canEdit:async()=>true,id:async()=>"lokal",me:async()=>({id:"lokal",email:""})};
@@ -163,7 +168,7 @@ let drawT=null;
 function draw(){
   const a=document.activeElement;
   if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$("main").contains(a)){clearTimeout(drawT);drawT=setTimeout(draw,700);return}
-  render();
+  render(true);
 }
 
 /* ---------- derived ---------- */
@@ -171,6 +176,7 @@ const byType=t=>S.mhs.filter(m=>m.type===t).sort((a,b)=>(a.name||"").localeCompa
 const logsOf=id=>S.log.filter(l=>l.mhsId===id).sort((a,b)=>(b.tgl||"").localeCompare(a.tgl||"")||(b.at||0)-(a.at||0));
 const prog=m=>{const k=m.ms||{};return Math.round(MS.filter(([x])=>k[x]).length/MS.length*100)};
 const pending=id=>S.log.filter(l=>l.mhsId===id&&l.by==="mhs"&&l.status==="menunggu").length;
+const tunggu=id=>pending(id)+dokTunggu(id);
 const nilaiAkhir=id=>{const s=(S.nilai[id]||{}).s||{};let t=0,ws=0;NW.forEach(([k,,b])=>{const v=num(s[k]);if(v!=null){t+=v*b;ws+=b}});return ws?t/ws:null};
 const K=()=>S.kl[S.kid]||Object.values(S.kl)[0]||null;
 const tsum=t=>Object.values(t.map||{}).reduce((a,b)=>a+(+b||0),0);
@@ -196,7 +202,9 @@ function sheetsPayload(){const out=[];const used={};
   Object.values(S.kl).forEach(k=>{let n=("Rekap "+(k.cfg.kode||"")+" "+(k.cfg.className||"")).replace(/[\[\]*?:\/\\]/g," ").trim().slice(0,80);used[n]=(used[n]||0)+1;if(used[n]>1)n+=" "+used[n];out.push({name:n,rows:kelasRows(k)})});
   const mr=[["Jenis","NIM","Nama","Judul proyek","Kelas/angkatan","Entri logbook","Nilai pembimbing"]];
   S.mhs.forEach(m=>{const nl=logsOf(m.id).length,na=nilaiAkhir(m.id);mr.push([TYPES[m.type]||m.type,m.nim,m.name,m.judul||"",m.kls||"",nl,m.type==="dpa"||na==null?"":fmt(na,1)])});
-  out.push({name:"Mahasiswa",rows:mr});return out}
+  out.push({name:"Mahasiswa",rows:mr});
+  if(CLOUD.on){const ur=[["NIM","Nama","Ujian","Tanggal","Penguji","Email","Nilai","Catatan"]];XS.ujian.filter(u=>u.dosen_id===CLOUD.uid()).forEach(u=>(u.penguji||[]).forEach((em,i)=>{const d=u.data,n=XS.nilai.find(q=>q.ujian_id===u.id&&q.dosen_id===u.dosen_id&&String(q.email).toLowerCase()===em);ur.push([(d.mhs||{}).nim||"",(d.mhs||{}).name||"",UJ[d.jenis]||d.jenis,d.tgl||"",((d.pn||[])[i]||{}).nama||"",em,n&&nuLengkap(d.jenis,n.data.s)?fmt(nuFinal(d.jenis,n.data.s)):"",n&&n.data.catatan||""])}));if(ur.length>1)out.push({name:"Nilai Ujian",rows:ur})}
+  return out}
 async function gsCall(body){const c=GS.get();if(!c.url||!c.token)throw new Error("Isi URL Apps Script dan token terlebih dahulu.");
   const r=await fetch(c.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({...body,token:c.token})});
   if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();if(!j.ok)throw new Error(j.error||"Gagal");return j}
@@ -309,7 +317,7 @@ function vList(type){
    ${type==="dpa"?`<div><label>Angkatan/Kelas</label><input id="a-kls" placeholder="mis. 2024 / 3A"></div>`:`<div style="grid-column:span 2"><label>Judul proyek akhir</label><input id="a-judul"></div><div style="grid-column:span 2"><label>Email mahasiswa (opsional, untuk kontak)</label><input id="a-email" type="email" placeholder="nama@student.polinema.ac.id"></div>`}
    </div><button class="btn pri" data-act="addmhs" data-type="${type}">+ Tambah</button></div>
   ${type==="dpa"?`<div class="card"><h2>Impor mahasiswa DPA</h2><div class="mut">Dari berkas CSV atau Excel (.xlsx) dengan kolom <b>NIM</b>, <b>Nama</b>, dan (opsional) <b>Angkatan/Kelas</b>. Judul kolom boleh ada. NIM yang sudah terdaftar di DPA dilewati.</div><div class="row" style="margin-top:8px"><label class="btn pri" style="cursor:pointer">📄 Impor dari CSV / Excel…<input type="file" id="impfd" accept=".csv,.txt,.tsv,.xlsx" style="display:none"></label></div>${S.impd?`<div class="note" style="margin-top:8px;background:var(--mint);color:var(--mintd)">${esc(S.impd)}</div>`:""}</div>`:""}
-  <div class="grid">${L.map(m=>{const p=prog(m),pw=pending(m.id),lg=logsOf(m.id)[0];const n=nilaiAkhir(m.id);
+  <div class="grid">${L.map(m=>{const p=prog(m),pw=tunggu(m.id),lg=logsOf(m.id)[0];const n=nilaiAkhir(m.id);
    return `<div class="card mc" data-act="open" data-id="${esc(m.id)}"><div class="row"><b class="sp">${esc(m.name)}</b>${pw?`<span class="pill p-wait">${pw} menunggu</span>`:""}</div>
    <div class="mut">${esc(m.nim)}${m.kls?" · "+esc(m.kls):""}</div>${type!=="dpa"?`<div style="margin:6px 0;min-height:20px">${esc(m.judul||"(judul belum diisi)")}</div><div class="row"><span class="mut">Progres</span><b class="sp" style="text-align:right">${p}%</b></div>${bar(p)}<div class="mut" style="margin-top:6px">Bimbingan terakhir: ${lg?esc(tgl(lg.tgl)):"belum ada"}${n!=null?` · Nilai ${fmt(n)} (${letter(n)})`:""}</div>`:`<div class="mut" style="margin-top:6px">IPK ${esc(m.ipk||"–")} · ${esc(m.sks||"–")} SKS<br>Konsultasi terakhir: ${lg?esc(tgl(lg.tgl)):"belum ada"}</div>`}</div>`}).join("")||'<div class="mut">Belum ada data.</div>'}</div>`;
 }
@@ -335,7 +343,7 @@ function logForm(m){
 function linkCard(m){
   if(!CLOUD.enabled)return `<div class="card"><h2>Tautan mahasiswa</h2><div class="mut">Tautan pribadi untuk mahasiswa mengisi logbook memerlukan Supabase. Hubungkan Supabase di Secrets Streamlit (lihat README), lalu tautan muncul di sini.</div></div>`;
   const base=appBase(),u=base&&m.tk?base+"?m="+m.tk:"";
-  return `<div class="card"><h2>Tautan mahasiswa</h2><div class="mut" style="margin-bottom:6px">Kirim tautan ini kepada ${esc(m.name)} (WhatsApp/email). Mahasiswa tanpa login dapat melihat progres, menulis logbook, dan membalas tanggapan Anda. Siapa pun yang memegang tautan ini bisa membukanya, jadi jangan dibagikan ke orang lain.</div>
+  return `<div class="card"><h2>Tautan mahasiswa</h2><div class="mut" style="margin-bottom:6px">Kirim tautan ini kepada ${esc(m.name)} (WhatsApp/email). Mahasiswa tanpa login dapat melihat progres dan jadwal ujian, menulis logbook, mengunggah dokumen atau revisi untuk direview, dan membalas tanggapan Anda. Siapa pun yang memegang tautan ini bisa membukanya, jadi jangan dibagikan ke orang lain.</div>
    ${u?`<input readonly style="width:100%" value="${esc(u)}" onclick="this.select()"><div class="row" style="margin-top:6px"><button class="btn sm pri" data-act="copylink" data-u="${esc(u)}">Salin tautan</button><button class="btn sm" data-act="newtk" data-id="${esc(m.id)}">Buat tautan baru</button></div>`:`<div class="mut">${m.tk?"Alamat aplikasi tidak terdeteksi. Tautan: tambahkan <b>?m="+esc(m.tk)+"</b> di akhir alamat aplikasi.":"Menyiapkan tautan… tunggu beberapa detik lalu buka ulang halaman ini."}</div>`}</div>`;
 }
 function vDetail(m){
@@ -345,13 +353,103 @@ function vDetail(m){
   <div class="card"><div class="f">${mf("name","Nama",m.name)}${mf("nim","NIM",m.nim)}${pa?mf("judul","Judul proyek akhir",m.judul):mf("kls","Angkatan/Kelas",m.kls)}${pa?mf("mulai","Mulai bimbingan",m.mulai)+mf("em","Email mahasiswa (opsional)",m.em):mf("ipk","IPK",m.ipk)}${pa?"":mf("sks","SKS tempuh",m.sks)}</div>
    ${pa?"":`<label class="mut">Catatan akademik</label><textarea data-f="mf" data-k="catatan">${esc(m.catatan||"")}</textarea>`}</div>
   ${pa?linkCard(m):""}
-  ${pa?`<div class="grid"><div class="card"><h2>Progres mahasiswa · ${p}%</h2>${bar(p)}<div class="chk" style="margin-top:10px">${MS.map(([k,l])=>`<label><input type="checkbox" data-f="ms" data-k="${k}" ${(m.ms||{})[k]?"checked":""}> ${l}</label>`).join("")}</div>
+    ${pa?`<div class="grid"><div class="card"><h2>Progres mahasiswa · ${p}%</h2>${bar(p)}<div class="chk" style="margin-top:10px">${MS.map(([k,l])=>`<label><input type="checkbox" data-f="ms" data-k="${k}" ${(m.ms||{})[k]?"checked":""}> ${l}</label>`).join("")}</div>
    <div class="mut">${L.filter(l=>l.by==="mhs").length} entri logbook dari mahasiswa · ${pending(m.id)} menunggu tanggapan</div></div>
    <div class="card"><h2>Nilai pembimbing</h2>${NW.map(([k,l,b])=>`<div class="row" style="margin:4px 0"><span class="sp">${l} <span class="mut">${b}%</span></span><input class="n" data-f="ns" data-k="${k}" value="${s[k]==null?"":esc(s[k])}" placeholder="0-100"></div>`).join("")}
    <div class="row" style="margin-top:8px"><span class="sp mut">Nilai akhir pembimbing</span><span class="big">${fmt(na)}</span><span class="pill p-ok">${letter(na)}</span></div></div></div>`:""}
   ${logForm(m)}
+  ${pa?vDokM(m)+vUjianM(m):""}
   <div class="card"><h2>${pa?"Logbook bimbingan":"Riwayat konsultasi DPA"} (${L.length})</h2>${L.map(l=>logHtml(l,S.dosen&&l.by==="mhs",false)).join("")||'<span class="mut">Belum ada entri.</span>'}</div>`;
 }
+
+
+/* ---------- dokumen, ujian, dan penguji ---------- */
+const XS={ujian:[],dok:[],nilai:[],sig:""};
+const JENIS={proposal:"Proposal",laporan:"Laporan / naskah akhir",revisi:"Revisi",lain:"Lainnya"};
+const UJ={proposal:"Ujian Proposal",akhir:"Ujian Akhir"};
+const NU={proposal:[["masalah","Latar belakang & perumusan masalah",20],["metode","Metode & rancangan",30],["rencana","Kelayakan & rencana kerja",20],["presentasi","Presentasi & tanya jawab",30]],
+ akhir:[["hasil","Hasil & analisis",30],["capaian","Ketercapaian tujuan",25],["laporan","Laporan & tata tulis",20],["presentasi","Presentasi & penguasaan materi",25]]};
+const MAXF=10*1024*1024,EXT=/\.(pdf|docx?|pptx?|xlsx?|zip|png|jpe?g)$/i,ACC=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip,.png,.jpg,.jpeg";
+async function shaHex(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("")}
+const myMail=()=>String(CLOUD.email()||"").toLowerCase();
+const nuFinal=(jenis,sc)=>{let t=0,w=0;(NU[jenis]||[]).forEach(([k,,b])=>{const v=num((sc||{})[k]);if(v!=null){t+=v*b;w+=b}});return w?t/w:null};
+const nuLengkap=(jenis,sc)=>(NU[jenis]||[]).every(([k])=>num((sc||{})[k])!=null);
+const kb=n=>n?(n>=1048576?fmt(n/1048576,1)+" MB":Math.max(1,Math.round(n/1024))+" KB"):"";
+let xsBusy=0,xsGen=0,xsQ=Promise.resolve();
+async function xsLoad(){if(!CLOUD.on||xsBusy)return;const g=xsGen;try{const [u,d,n]=await Promise.all(["pdte_ujian","pdte_dok","pdte_nilai_ujian"].map(t=>CLOUD.rest(t+"?select=*")));if(xsBusy||g!==xsGen)return;
+  const had=XS.err;XS.err="";const sig=JSON.stringify([u,d,n]);if(sig===XS.sig){if(had)draw();return}XS.sig=sig;XS.ujian=u||[];XS.dok=d||[];XS.nilai=n||[];draw();xsSnap()}
+ catch(e){const m=/404|does not exist|find the table/i.test(e.message)?"Fitur dokumen dan ujian belum aktif: jalankan ulang supabase/schema.sql terbaru di Supabase.":"Gagal memuat dokumen/ujian: "+e.message;if(XS.err!==m){XS.err=m;draw()}}}
+/* simpan berurutan; hasil muat yang dimulai sebelum penyimpanan diabaikan. Mengembalikan true bila berhasil. */
+function xsDo(fn){xsBusy++;xsGen++;const r=xsQ.then(async()=>{let ok=false;try{await fn();ok=true;S.err=""}catch(e){S.err="Gagal menyimpan: "+(e.message||e)}xsBusy--;xsGen++;XS.sig="";if(!xsBusy)await xsLoad();draw();return ok});xsQ=r;return r}
+/* identitas & judul pada ujian mengikuti data mahasiswa terbaru */
+function xsSnap(){XS.ujian.forEach(u=>{if(u.dosen_id!==CLOUD.uid())return;const m=S.mhs.find(x=>x.id===u.mhs_id);if(!m)return;const n=mSnap(m),o=u.data.mhs||{};if(["name","nim","judul","type"].every(k=>(o[k]||"")===(n[k]||"")))return;u.data.mhs=n;
+  xsDo(()=>CLOUD.rest("pdte_ujian?dosen_id=eq."+u.dosen_id+"&id=eq."+encodeURIComponent(u.id),{method:"PATCH",body:JSON.stringify({data:u.data})}))})}
+const clr=id=>{const e=$(id);if(e)e.value=""};
+const ujianMilik=mid=>XS.ujian.filter(u=>u.dosen_id===CLOUD.uid()&&u.mhs_id===mid).sort((a,b)=>(a.data.tgl||"").localeCompare(b.data.tgl||""));
+const ujianSaya=()=>XS.ujian.filter(u=>(u.penguji||[]).includes(myMail())).sort((a,b)=>(b.data.tgl||"").localeCompare(a.data.tgl||""));
+const dokOf=(d,f)=>XS.dok.filter(x=>x.dosen_id===d&&f(x)).sort((a,b)=>(b.data.at||0)-(a.data.at||0));
+const dokTunggu=mid=>XS.dok.filter(d=>d.dosen_id===CLOUD.uid()&&d.mhs_id===mid&&d.data.status==="menunggu").length;
+const mSnap=m=>({name:m.name,nim:m.nim,judul:m.judul||"",type:m.type});
+
+function dokHtml(d,who){const x=d.data||{},key=esc(d.id);const st=x.status||"menunggu";
+ const th=(x.thread||[]).map(t=>`<div class="msg ${t.by==="mhs"?"mhs":"dosen"}"><b>${t.by==="mhs"?"Mahasiswa":t.by==="penguji"?"Penguji"+(t.nama?" · "+esc(t.nama):""):"Pembimbing"}</b> <span class="mut">${esc(new Date(t.at).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}))}</span><br>${esc(t.text).replace(/\n/g,"<br>")}</div>`).join("");
+ return `<div class="log ${st==="menunggu"?"wait":st==="disetujui"?"ok":"rev"}"><div class="row"><b style="overflow-wrap:anywhere">${esc(x.nama)}</b>${stPill(st)}<span class="sp"></span>${who!=="mhs"?`<button class="btn sm pri" data-act="dldok" data-d="${esc(d.dosen_id)}" data-id="${key}">Unduh</button>`:""}${who==="owner"?`<button class="btn sm del" data-act="deldok" data-id="${key}">Hapus</button>`:""}</div>
+  <div class="mut">${esc(JENIS[x.jenis]||x.jenis)} · ${esc(kb(x.size))} · ${esc(new Date(x.at||0).toLocaleDateString("id-ID",{day:"numeric",month:"short",year:"numeric"}))}</div>${x.catatan?`<div>${esc(x.catatan).replace(/\n/g,"<br>")}</div>`:""}${th}
+  <textarea id="dt-${key}" placeholder="${who==="mhs"?"Balas dosen…":"Catatan review…"}" style="margin-top:6px"></textarea><div class="row" style="margin-top:4px">${who==="mhs"
+   ?`<button class="btn sm pri" data-act="sbalas" data-id="${key}">Kirim balasan</button><label class="btn sm" style="cursor:pointer">Unggah revisi…<input type="file" data-f="srev" data-id="${key}" accept="${ACC}" style="display:none"></label>`
+   :`<button class="btn sm ok" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="disetujui">Setujui</button><button class="btn sm warn" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="revisi">Minta revisi</button><button class="btn sm" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="">Komentar saja</button>`}</div></div>`}
+
+function vDokM(m){if(!CLOUD.enabled)return"";const L=dokOf(CLOUD.uid(),d=>d.mhs_id===m.id&&!d.ujian_id);
+ return `<div class="card"><h2>Dokumen untuk direview (${L.length})</h2>${XS.err?`<div class="note">${esc(XS.err)}</div>`:""}${L.map(d=>dokHtml(d,"owner")).join("")||'<span class="mut">Belum ada. Mahasiswa mengunggah dokumen lewat tautan pribadinya.</span>'}</div>`}
+const ujInfo=x=>[x.tgl?tgl(x.tgl):"tanggal belum ditentukan",x.jam,x.ruang].filter(Boolean).map(esc).join(" · ");
+function vUjianM(m){if(!CLOUD.enabled)return"";const e=S.uj&&XS.ujian.find(u=>u.id===S.uj&&u.mhs_id===m.id),x=e?e.data:{};
+ const lines=e?(e.penguji||[]).map((em,i)=>em+(((x.pn||[])[i]||{}).nama?", "+x.pn[i].nama:"")).join("\n"):"";
+ return `<div class="card"><h2>${e?"Ubah ujian":"Jadwalkan ujian"}</h2><div class="f">
+  <div><label>Jenis ujian</label><select id="u-jenis">${Object.entries(UJ).map(([k,l])=>`<option value="${k}" ${x.jenis===k?"selected":""}>${l}</option>`).join("")}</select></div>
+  <div><label>Tanggal</label><input type="date" id="u-tgl" value="${esc(x.tgl||"")}"></div><div><label>Jam</label><input id="u-jam" value="${esc(x.jam||"")}" placeholder="09.00"></div><div><label>Ruang</label><input id="u-ruang" value="${esc(x.ruang||"")}"></div></div>
+  <label class="mut">Penguji, satu baris per orang: email akun dosen, nama</label><textarea id="u-pg" placeholder="penguji1@polinema.ac.id, Nama Penguji 1">${esc(lines)}</textarea>
+  <div class="row" style="margin-top:6px"><button class="btn pri" data-act="saveuj" data-m="${esc(m.id)}" data-id="${e?esc(e.id):""}">${e?"Simpan perubahan":"Jadwalkan"}</button>${e?'<button class="btn" data-act="batuj">Batal</button>':""}</div></div>
+ ${ujianMilik(m.id).map(u=>{const d=u.data||{},K=NU[d.jenis]||[];const rows=(u.penguji||[]).map((em,i)=>({em,nama:((d.pn||[])[i]||{}).nama||em,n:XS.nilai.find(n=>n.ujian_id===u.id&&n.dosen_id===u.dosen_id&&String(n.email).toLowerCase()===em)}));
+  const fin=rows.filter(r=>r.n&&nuLengkap(d.jenis,r.n.data.s)).map(r=>nuFinal(d.jenis,r.n.data.s));const avg=fin.length?fin.reduce((a,b)=>a+b,0)/fin.length:null;
+  const D=dokOf(u.dosen_id,q=>q.ujian_id===u.id);
+  return `<div class="card"><div class="row"><h2 class="sp" style="margin:0">${esc(UJ[d.jenis]||d.jenis)}</h2><button class="btn sm" data-act="edituj" data-id="${esc(u.id)}">Ubah</button><button class="btn sm del" data-act="deluj" data-id="${esc(u.id)}">Hapus ujian</button></div><div class="mut" style="margin-bottom:8px">${ujInfo(d)}</div>
+   ${rows.length?`<div style="overflow-x:auto"><table><tr><th>Penguji</th>${K.map(([,l,b])=>`<th>${esc(l)}<br><span class="mut">${b}%</span></th>`).join("")}<th>Nilai</th></tr>${rows.map(r=>{const sc=r.n&&r.n.data.s||{};return `<tr><td><b>${esc(r.nama)}</b><br><span class="mut">${esc(r.em)}</span>${r.n&&r.n.data.catatan?`<br><span class="mut">Catatan: ${esc(r.n.data.catatan)}</span>`:""}</td>${K.map(([k])=>`<td>${fmt(num(sc[k]))}</td>`).join("")}<td><b>${nuLengkap(d.jenis,sc)?fmt(nuFinal(d.jenis,sc)):"belum lengkap"}</b></td></tr>`}).join("")}</table></div>
+   <div class="row" style="margin-top:8px"><span class="mut sp">Rata-rata ${fin.length} dari ${rows.length} penguji yang sudah lengkap menilai</span><b style="font-size:22px;color:var(--lavd)">${fmt(avg)}</b>${avg!=null?`<span class="pill p-ok">${letter(avg)}</span>`:""}</div>`:'<span class="mut">Belum ada penguji.</span>'}
+   <h3>Dokumen ujian dan revisi (${D.length})</h3>${D.map(q=>dokHtml(q,"owner")).join("")||'<span class="mut">Mahasiswa belum mengunggah dokumen untuk ujian ini.</span>'}</div>`}).join("")}`}
+
+function vUji(){if(!CLOUD.enabled)return `<div class="card"><h2>Menguji</h2><div class="mut">Fitur penguji memerlukan Supabase.</div></div>`;const L=ujianSaya();
+ return `<div class="card"><h2>Menguji</h2><div class="mut">Daftar ujian yang mencantumkan <b>${esc(myMail())}</b> sebagai penguji. Pembimbing yang menjadwalkan ujian dan memasukkan email Anda. Nilai yang Anda isi hanya terlihat oleh Anda dan pembimbing.</div>${XS.err?`<div class="note" style="margin-top:8px">${esc(XS.err)}</div>`:""}${L.length?"":'<div style="margin-top:8px">Belum ada ujian.</div>'}</div>
+ ${L.map(u=>{const d=u.data||{},m=d.mhs||{},n=XS.nilai.find(q=>q.ujian_id===u.id&&q.dosen_id===u.dosen_id&&q.penguji_id===CLOUD.uid()),sc=n&&n.data.s||{},f=nuFinal(d.jenis,sc);const D=dokOf(u.dosen_id,q=>q.ujian_id===u.id);const at=`data-d="${esc(u.dosen_id)}" data-u="${esc(u.id)}"`;
+  return `<div class="card"><div class="row"><h2 class="sp" style="margin:0">${esc(m.name)} <span class="mut">${esc(m.nim)} · ${esc(UJ[d.jenis]||d.jenis)}</span></h2><span class="pill ${nuLengkap(d.jenis,sc)?"p-ok":"p-wait"}">${nuLengkap(d.jenis,sc)?"sudah dinilai":"belum lengkap"}</span></div><div>${esc(m.judul)}</div><div class="mut" style="margin-bottom:8px">${ujInfo(d)}</div>
+  <h3>Nilai ujian</h3>${(NU[d.jenis]||[]).map(([k,l,b])=>`<div class="row" style="margin:4px 0"><span class="sp">${esc(l)} <span class="mut">${b}%</span></span><input class="n" data-f="un" ${at} data-k="${k}" value="${sc[k]==null?"":esc(sc[k])}" placeholder="0-100"></div>`).join("")}
+  <label class="mut">Catatan untuk pembimbing</label><textarea data-f="unc" ${at}>${esc(n&&n.data.catatan||"")}</textarea>
+  <div class="row"><span class="mut sp">Nilai akhir Anda${nuLengkap(d.jenis,sc)?"":" (sementara)"}</span><b style="font-size:22px;color:var(--lavd)">${fmt(f)}</b>${f!=null?`<span class="pill p-ok">${letter(f)}</span>`:""}</div>
+  <h3>Dokumen dan revisi mahasiswa (${D.length})</h3>${D.map(q=>dokHtml(q,"penguji")).join("")||'<span class="mut">Mahasiswa belum mengunggah dokumen untuk ujian ini.</span>'}</div>`}).join("")}`}
+function vDokWait(){const L=CLOUD.on?XS.dok.filter(d=>d.data.status==="menunggu"&&(d.dosen_id===CLOUD.uid()||ujianSaya().some(u=>u.id===d.ujian_id&&u.dosen_id===d.dosen_id))):[];if(!L.length)return"";
+ return `<div class="card"><h2>Dokumen menunggu review (${L.length})</h2>${L.slice(0,8).map(d=>{const own=d.dosen_id===CLOUD.uid(),m=own?S.mhs.find(x=>x.id===d.mhs_id):((XS.ujian.find(u=>u.id===d.ujian_id&&u.dosen_id===d.dosen_id)||{}).data||{}).mhs;return `<div class="row" style="margin:6px 0"><span class="sp"><b>${esc(m&&m.name||"Mahasiswa")}</b> <span class="mut">${esc(d.data.nama)}${own?"":" · sebagai penguji"}</span></span><button class="btn sm" data-act="bukadok" data-own="${own?1:""}" data-m="${esc(d.mhs_id)}">Buka</button></div>`}).join("")}</div>`}
+
+/* tampilan mahasiswa */
+function vSdok(){const x=S.sx||{ujian:[],dok:[]};const uj=x.ujian;const L=x.dok.slice().sort((a,b)=>(b.data.at||0)-(a.data.at||0));const un=id=>{const u=uj.find(q=>q.id===id);return u?UJ[u.data.jenis]||"Ujian":""};
+ return `${uj.length?`<div class="card"><h2>Jadwal ujian</h2>${uj.map(u=>`<div style="margin:6px 0"><b>${esc(UJ[u.data.jenis]||u.data.jenis)}</b> <span class="mut">${ujInfo(u.data)}</span><br><span class="mut">Penguji: ${(u.data.pn||[]).map(q=>esc(q.nama)).join(", ")||"belum ditentukan"}</span></div>`).join("")}</div>`:""}
+ <div class="card"><h2>Ajukan dokumen untuk direview</h2><div class="f"><div><label>Jenis dokumen</label><select id="sd-jenis">${Object.entries(JENIS).map(([k,l])=>`<option value="${k}">${l}</option>`).join("")}</select></div>
+  <div><label>Ditujukan kepada</label><select id="sd-uj"><option value="">Pembimbing</option>${uj.map(u=>`<option value="${esc(u.id)}">Penguji dan pembimbing – ${esc(UJ[u.data.jenis]||"Ujian")}</option>`).join("")}</select></div>
+  <div style="grid-column:span 2"><label>Berkas (PDF, Word, PowerPoint, Excel, ZIP, gambar; maks. 10 MB)</label><input type="file" id="sd-file" accept="${ACC}"></div></div>
+  <label class="mut">Catatan untuk dosen</label><textarea id="sd-cat"></textarea><button class="btn pri" data-act="sunggah" ${S.up?"disabled":""}>${S.up?"Mengunggah…":"Unggah dan minta review"}</button></div>
+ <div class="card"><h2>Dokumen saya (${L.length})</h2>${L.map(d=>(d.ujian_id?`<div class="mut">${esc(un(d.ujian_id))}</div>`:"")+dokHtml(d,"mhs")).join("")||'<span class="mut">Belum ada dokumen.</span>'}</div>`}
+async function sUpload(file,meta){if(S.up)return;if(!file){S.err="Pilih berkas terlebih dahulu.";render(true);return}
+ if(!EXT.test(file.name)){S.err="Jenis berkas tidak didukung.";render(true);return}if(file.size>MAXF){S.err="Ukuran berkas melebihi 10 MB.";render(true);return}
+ S.up=true;S.err="";render(true);let ok=false;try{await SDB.upload(file,meta);ok=true}catch(e){S.err="Gagal mengunggah: "+(e.message||e)}S.up=false;render(!ok)}
+async function dlDok(d){const tok=await CLOUD.fresh();const r=await fetch(CLOUD.cfg.url+"/storage/v1/object/authenticated/pdte-docs/"+d.data.path,{headers:{apikey:CLOUD.cfg.key,Authorization:"Bearer "+tok}});if(!r.ok)throw new Error("Berkas tidak dapat diunduh (HTTP "+r.status+")");
+ const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=d.data.nama||"dokumen";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
+async function hapusDok(d){const tok=await CLOUD.fresh();const r=await fetch(CLOUD.cfg.url+"/storage/v1/object/pdte-docs/"+d.data.path,{method:"DELETE",headers:{apikey:CLOUD.cfg.key,Authorization:"Bearer "+tok}});if(!r.ok&&r.status!==404&&r.status!==400)throw new Error("Berkas tidak dapat dihapus (HTTP "+r.status+")");
+ await CLOUD.rest("pdte_dok?dosen_id=eq."+d.dosen_id+"&id=eq."+encodeURIComponent(d.id),{method:"DELETE"})}
+const findDok=(d,id)=>XS.dok.find(x=>x.dosen_id===d&&x.id===id);
+const saveNilaiU=(d,u,ch)=>{let n=XS.nilai.find(q=>q.ujian_id===u&&q.dosen_id===d&&q.penguji_id===CLOUD.uid());if(!n){n={dosen_id:d,ujian_id:u,penguji_id:CLOUD.uid(),email:myMail(),data:{s:{}}};XS.nilai.push(n)}ch(n.data);
+ xsDo(()=>CLOUD.rest("pdte_nilai_ujian?on_conflict=dosen_id,ujian_id,penguji_id",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:JSON.stringify({dosen_id:d,ujian_id:u,penguji_id:CLOUD.uid(),email:myMail(),data:n.data,updated_at:new Date().toISOString()})}))};
+document.addEventListener("change",e=>{const t=e.target,f=t.dataset&&t.dataset.f;
+ if(f==="un"){const v=t.value.trim()===""?null:Math.max(0,Math.min(100,num(t.value)??0));saveNilaiU(t.dataset.d,t.dataset.u,x=>{x.s={...(x.s||{}),[t.dataset.k]:v}})}
+ else if(f==="unc")saveNilaiU(t.dataset.d,t.dataset.u,x=>{x.catatan=t.value.trim().slice(0,2000)});
+ else if(f==="srev"){const o=S.sx.dok.find(x=>x.id===t.dataset.id),file=t.files&&t.files[0];if(o&&file)sUpload(file,{jenis:"revisi",ujian:o.ujian_id,rev:o.id,catatan:val("dt-"+o.id)||"Revisi dari: "+o.data.nama})}});
 
 function vMhs(){
   if(!S.me){
@@ -364,11 +462,13 @@ function vMhs(){
   return `<div class="row" style="margin-bottom:10px"><h2 class="sp" style="margin:0">${esc(m.name)} <span class="mut">${esc(m.nim)}</span></h2>${S.auto?`<span class="pill p-ok">Tautan pribadi</span>`:`<button class="btn sm" data-act="unpick">Bukan saya</button>`}</div>
   <div class="card"><b>${esc(m.judul||"(judul belum diisi dosen)")}</b><div class="row" style="margin-top:8px"><span class="mut">Progres proyek akhir</span><b class="sp" style="text-align:right">${p}%</b></div>${bar(p,1)}
    <div class="chk" style="margin-top:8px">${MS.map(([k,l])=>`<label style="${(m.ms||{})[k]?"background:var(--mint);color:var(--mintd)":""}">${(m.ms||{})[k]?"✓":"○"} ${l}</label>`).join("")}</div></div>
-  ${logForm(m)}<div class="card"><h2>Logbook saya (${L.length})</h2>${L.map(l=>logHtml(l,false,true)).join("")||'<span class="mut">Belum ada entri.</span>'}</div>`;
+  ${vSdok()}${logForm(m)}<div class="card"><h2>Logbook saya (${L.length})</h2>${L.map(l=>logHtml(l,false,true)).join("")||'<span class="mut">Belum ada entri.</span>'}</div>`;
 }
 
-const TABS=[["ringkasan","Ringkasan"],["kelas","Kelas & CPMK"],["dpa","DPA"],["d3","Proyek D3"],["d4","Proyek D4"],["data","Data & Cadangan"]];
-function render(){
+const TABS=[["ringkasan","Ringkasan"],["kelas","Kelas & CPMK"],["dpa","DPA"],["d3","Proyek D3"],["d4","Proyek D4"],["uji","Menguji"],["data","Data & Cadangan"]];
+const drafts=()=>{const o={};$("main").querySelectorAll("input[id],textarea[id],select[id]").forEach(e=>{if(!e.dataset.f&&!e.dataset.k)o[e.id]=e.type==="file"?{files:e.files}:{v:e.value}});return o};
+function render(keep){const dr=keep?drafts():null;render0();if(dr)for(const id in dr){const e=$(id);if(!e)continue;if(dr[id].files){if(dr[id].files.length)e.files=dr[id].files}else if(e.value!==dr[id].v)e.value=dr[id].v}}
+function render0(){
   $("ftx").textContent=(CLOUD.enabled||S.stu)?"":" · Data tersimpan di peramban ini";$("role").textContent=S.stu?"Mahasiswa":CLOUD.enabled?(CLOUD.email()||"Dosen"):"Mode lokal";$("role").style.display=S.db?"":"none";$("rps").style.display=S.stu?"none":"";$("lo").style.display=(CLOUD.enabled&&CLOUD.on&&!S.stu)?"":"none";
   $("nav").innerHTML=S.dosen?TABS.map(([k,l])=>`<button data-act="tab" data-v="${k}" class="${S.tab===k?"on":""}">${l}</button>`).join(""):"";
   let h="";
@@ -379,7 +479,7 @@ function render(){
   if(S.stu){S.auto=true;if(!S.me&&S.mhs[0])S.me=S.mhs[0].id}
   if(!S.dosen)h+=vMhs();
   else if(S.sel){const m=S.mhs.find(x=>x.id===S.sel);h+=m?vDetail(m):vList(S.tab)}
-  else h+=S.tab==="data"?vData():S.tab==="ringkasan"?vRingkasan():S.tab==="kelas"?vKelas():vList(S.tab);
+  else h+=S.tab==="data"?vData():S.tab==="uji"?vUji():S.tab==="ringkasan"?vDokWait()+vRingkasan():S.tab==="kelas"?vKelas():vList(S.tab);
   $("main").innerHTML=h;
 }
 
@@ -406,7 +506,20 @@ const ACT={
   addmhs(e){const t=e.dataset.type,nim=val("a-nim"),name=val("a-name"),em=normE(val("a-email")),judul=val("a-judul"),kls=val("a-kls");if(!nim||!name)return;
     setDoc("mhs/"+nid("m"),{type:t,nim,name,judul,kls,em,ms:{},tk:rtok(),at:Date.now()})},
   backup(){doBackup()},restoregs(){doRestoreGs()},csv(){exportCsv()},logout(){CLOUD.logout()},
-  delmhs(e){if(!confirm("Hapus mahasiswa ini beserta logbook & nilainya?"))return;const id=e.dataset.id;S.sel=null;
+  dldok(e){const d=findDok(e.dataset.d,e.dataset.id);S.keep=1;if(d)dlDok(d).catch(x=>{S.err=x.message;render(true)})},
+  revdok(e){const id=e.dataset.id,tx=val("dt-"+id),st=e.dataset.st;S.keep=1;if(!tx&&!st)return;xsDo(()=>CLOUD.rest("rpc/pdte_dok_review",{method:"POST",body:JSON.stringify({p_dosen:e.dataset.d,p_id:id,p_text:tx,p_status:st})}).then(()=>clr("dt-"+id)))},
+  deldok(e){const d=findDok(CLOUD.uid(),e.dataset.id);if(d&&confirm("Hapus dokumen ini beserta berkas dan komentarnya?"))xsDo(()=>hapusDok(d))},
+  edituj(e){S.uj=e.dataset.id},batuj(){S.uj=null},
+  saveuj(e){const m=S.mhs.find(x=>x.id===e.dataset.m);if(!m)return;const em=[],pn=[];let bad="";val("u-pg").split(/\n/).forEach(r=>{r=r.trim();if(!r)return;const q=r.split(/[,;\t]/),a=q[0].trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a)){bad=r;return}if(em.includes(a))return;em.push(a);pn.push({nama:q.slice(1).join(",").trim()||a.split("@")[0]})});
+    if(bad){alert("Email penguji tidak valid: "+bad);S.keep=1;return}const id=e.dataset.id||nid("u");const row={dosen_id:CLOUD.uid(),id,mhs_id:m.id,penguji:em,data:{jenis:val("u-jenis"),tgl:val("u-tgl"),jam:val("u-jam"),ruang:val("u-ruang"),pn,mhs:mSnap(m)},updated_at:new Date().toISOString()};
+    S.keep=1;xsDo(()=>CLOUD.rest("pdte_ujian?on_conflict=dosen_id,id",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:JSON.stringify(row)})).then(ok=>{if(ok){S.uj=null;render()}})},
+  deluj(e){const id=e.dataset.id;if(!confirm("Hapus ujian ini? Nilai dari penguji ikut terhapus. Dokumen ujian dipindahkan ke dokumen review pembimbing."))return;S.uj=null;const D=dokOf(CLOUD.uid(),d=>d.ujian_id===id);
+    xsDo(async()=>{for(const d of D)await CLOUD.rest("pdte_dok?dosen_id=eq."+d.dosen_id+"&id=eq."+encodeURIComponent(d.id),{method:"PATCH",body:JSON.stringify({ujian_id:null})});await CLOUD.rest("pdte_ujian?dosen_id=eq."+CLOUD.uid()+"&id=eq."+encodeURIComponent(id),{method:"DELETE"})})},
+  bukadok(e){if(e.dataset.own){const m=S.mhs.find(x=>x.id===e.dataset.m);if(m){S.tab=m.type;S.sel=m.id}}else{S.tab="uji";S.sel=null}},
+  sunggah(){const f=$("sd-file");S.keep=1;sUpload(f&&f.files[0],{jenis:val("sd-jenis"),ujian:val("sd-uj"),catatan:val("sd-cat")})},
+  sbalas(e){const id=e.dataset.id,tx=val("dt-"+id);S.keep=1;if(!tx)return;SDB.balas(id,tx).then(()=>{clr("dt-"+id);render(true)}).catch(x=>{S.err="Gagal mengirim: "+x.message;render(true)})},
+  delmhs(e){if(!confirm("Hapus mahasiswa ini beserta logbook, dokumen, ujian & nilainya?"))return;const id=e.dataset.id;S.sel=null;
+    if(CLOUD.on){const D=dokOf(CLOUD.uid(),d=>d.mhs_id===id);xsDo(async()=>{for(const d of D)await hapusDok(d);await CLOUD.rest("pdte_ujian?dosen_id=eq."+CLOUD.uid()+"&mhs_id=eq."+encodeURIComponent(id),{method:"DELETE"})})}
     S.log.filter(l=>l.mhsId===id).forEach(l=>del("log/"+l.id));del("nilai/"+id);del("kontak/"+id);del("mhs/"+id)},
   addlog(e){const id=e.dataset.id,topik=val("l-topik");if(!topik)return;
     setDoc("log/"+nid("l"),{mhsId:id,tgl:val("l-tgl")||today(),topik,uraian:val("l-uraian"),rencana:val("l-rencana"),by:(S.stu?"mhs":(val("l-by")||"dosen")),status:((S.stu||val("l-by")==="mhs")?"menunggu":""),thread:[],at:Date.now()})},
@@ -465,7 +578,7 @@ document.addEventListener("change",async e=>{if(e.target.id!=="impfd")return;con
     await importDpa(rows)}catch(x){S.impd="Gagal membaca berkas: "+(x.message||x);render()}});
 document.addEventListener("click",e=>{const t=e.target.closest("[data-act]");if(!t||!ACT[t.dataset.act])return;
   if(t.tagName==="BUTTON"&&t.closest(".mc"))e.stopPropagation();
-  ACT[t.dataset.act](t);render()});
+  S.keep=0;ACT[t.dataset.act](t);render(!!S.keep)});
 document.addEventListener("change",e=>{
   const t=e.target,f=t.dataset.f;if(!f||!S.db)return;const m=S.mhs.find(x=>x.id===S.sel);
   if(f==="mem"&&m){(async()=>{const em=normE(t.value);if(!em){await upd("mhs/"+m.id,{eh:""});await del("kontak/"+m.id);return}const eh=await sha(em);await upd("mhs/"+m.id,{eh:eh||""});await setDoc("kontak/"+m.id,{email:em})})()}
