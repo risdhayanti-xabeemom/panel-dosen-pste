@@ -154,11 +154,23 @@ async function sha(t){return null}
 const COLS=["mhs","log","nilai","kelas","kontak"];
 function snapshotAll(){const strip=o=>{const c={...o};delete c.id;return c};const m={};S.mhs.forEach(x=>m[x.id]=strip(x));const l={};S.log.forEach(x=>l[x.id]=strip(x));const k={};Object.values(S.kl).forEach(x=>k[x.id]=strip(x));
   return {app:"panel-dosen-te",v:1,at:new Date().toISOString(),data:{mhs:m,log:l,nilai:S.nilai,kelas:k,kontak:S.kon}}}
-function doBackup(){const snap=snapshotAll();const name="PanelDosen-cadangan-"+snap.at.slice(0,16).replace(/[:T]/g,"-")+".json";
-  dl(name,JSON.stringify(snap),"application/json");
-  const n=COLS.reduce((a,c)=>a+Object.keys(snap.data[c]||{}).length,0);
-  try{localStorage.setItem("pdte-last",snap.at)}catch(e){}S.last=snap.at;
-  S.bk.msg="Cadangan diunduh: "+name+" ("+n+" data). Simpan berkas ini di Google Drive atau tempat aman lain.";render()}
+const GS={get:()=>{try{return JSON.parse(localStorage.getItem("pdte-gs")||"{}")}catch(e){return{}}},set:o=>{try{localStorage.setItem("pdte-gs",JSON.stringify(o))}catch(e){}}};
+function kelasRows(k){const head=["NIM","Nama",...k.tasks.map(t=>t.name+" ("+fmt(tsum(t),1)+"%)"),"Nilai akhir","Huruf",...k.outcomes.map(o=>o.id+" (%)")];
+  const rows=(k.students||[]).map(s=>{const f=finalScore(k,s.nim);return [s.nim,s.name,...k.tasks.map(t=>fmt(gv(k,s.nim,t.id),1)),fmt(f,1),letter(f),...k.outcomes.map(o=>fmt(cpmkScore(k,s.nim,o.id),1))]});return [head,...rows]}
+function sheetsPayload(){const out=[];const used={};
+  Object.values(S.kl).forEach(k=>{let n=("Rekap "+(k.cfg.kode||"")+" "+(k.cfg.className||"")).replace(/[\[\]*?:\/\\]/g," ").trim().slice(0,80);used[n]=(used[n]||0)+1;if(used[n]>1)n+=" "+used[n];out.push({name:n,rows:kelasRows(k)})});
+  const mr=[["Jenis","NIM","Nama","Judul proyek","Kelas/angkatan","Entri logbook","Nilai pembimbing"]];
+  S.mhs.forEach(m=>{const nl=logsOf(m.id).length,na=nilaiAkhir(m.id);mr.push([TYPES[m.type]||m.type,m.nim,m.name,m.judul||"",m.kls||"",nl,m.type==="dpa"||na==null?"":fmt(na,1)])});
+  out.push({name:"Mahasiswa",rows:mr});return out}
+async function gsCall(body){const c=GS.get();if(!c.url||!c.token)throw new Error("Isi URL Apps Script dan token terlebih dahulu.");
+  const r=await fetch(c.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({...body,token:c.token})});
+  if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();if(!j.ok)throw new Error(j.error||"Gagal");return j}
+async function doBackup(){const b=S.bk;b.msg="Mengirim ke Google Sheets…";render();
+  try{const snap=snapshotAll();const j=await gsCall({action:"save",at:snap.at,json:JSON.stringify(snap),sheets:sheetsPayload()});
+    try{localStorage.setItem("pdte-last",snap.at)}catch(e){}S.last=snap.at;b.msg="Terkirim ke Google Sheets: "+j.sheets+" sheet diperbarui. Buka spreadsheet Anda untuk melihat rekapnya.";b.err=false}
+  catch(e){b.msg="Gagal mengirim: "+(e.message||e)+" (periksa URL, token, dan pengaturan Deploy: akses Siapa saja)";b.err=true}render()}
+async function doRestoreGs(){if(!confirm("Pulihkan data dari Google Sheets? Data dengan ID yang sama akan ditimpa."))return;const b=S.bk;b.msg="Membaca dari Google Sheets…";render();
+  try{const j=await gsCall({action:"load"});await restoreText(j.json)}catch(e){b.msg="Gagal memulihkan: "+(e.message||e);b.err=true;render()}}
 async function restoreText(txt){const b=S.bk;
   try{const i=txt.indexOf('{"app":"panel-dosen-te"'),j=txt.lastIndexOf("}");if(i<0||j<i)throw new Error("Berkas bukan cadangan Panel Dosen.");
     const snap=JSON.parse(txt.slice(i,j+1));if(snap.app!=="panel-dosen-te"||!snap.data)throw new Error("Format cadangan tidak dikenal.");
@@ -170,10 +182,6 @@ function exportCsv(){const k=K();if(!k)return;const q=v=>'"'+String(v??"").repla
   const head=["NIM","Nama",...k.tasks.map(t=>t.name+" ("+fmt(tsum(t),1)+"%)"),"Nilai akhir","Huruf",...k.outcomes.map(o=>o.id+" (%)")];
   const rows=(k.students||[]).map(s=>{const f=finalScore(k,s.nim);return [s.nim,s.name,...k.tasks.map(t=>fmt(gv(k,s.nim,t.id),1)),fmt(f,1),letter(f),...k.outcomes.map(o=>fmt(cpmkScore(k,s.nim,o.id),1))]});
   dl("rekap-"+(k.cfg.kode||"kelas")+"-"+(k.cfg.className||"")+".csv","\ufeff"+[head,...rows].map(r=>r.map(q).join(";")).join("\r\n"),"text/csv")}
-document.addEventListener("change",e=>{if(e.target.id!=="rf")return;const f=e.target.files&&e.target.files[0];if(!f)return;
-  if(!confirm("Pulihkan data dari berkas ini? Data dengan ID yang sama akan ditimpa."))return;
-  const r=new FileReader();r.onload=()=>restoreText(String(r.result));r.readAsText(f);e.target.value=""});
-
 /* ---------- views ---------- */
 function bar(p,g){return `<div class="bar ${g?"g":""}"><i style="width:${Math.max(0,Math.min(100,p||0))}%"></i></div>`}
 function stPill(s){return `<span class="pill ${s==="menunggu"?"p-wait":s==="disetujui"?"p-ok":s==="revisi"?"p-rev":"p-n"}">${esc(s||"catatan")}</span>`}
@@ -242,16 +250,19 @@ function vKelas(){
   return h;
 }
 
+document.addEventListener("change",e=>{if(e.target.id==="gs-url"||e.target.id==="gs-tok"){const g=GS.get();if(e.target.id==="gs-url")g.url=e.target.value.trim();else g.token=e.target.value;GS.set(g)}});
 function vData(){
   let last="";try{last=S.last||localStorage.getItem("pdte-last")||""}catch(e){}
   const b=S.bk;
   const cl=CLOUD.enabled?`<div class="card"><h2>Penyimpanan cloud (Supabase)</h2><div class="mut">Masuk sebagai <b>${esc(CLOUD.email()||"")}</b>. Setiap perubahan otomatis disinkronkan ke akun Anda, sehingga dapat dibuka dari perangkat lain.</div><div class="mut" id="syncst" style="margin:6px 0">${esc(S.syncErr||S.sync||"")}</div><button class="btn" data-act="logout">Keluar</button></div>`:"";
-  return cl+`<div class="card"><h2>Cadangan dan pemulihan data</h2>
-   <div class="mut" style="margin-bottom:8px">${CLOUD.enabled?"Data utama tersimpan di Supabase; cadangan berkas adalah salinan tambahan.":"Aplikasi ini berjalan mandiri tanpa server. Seluruh data tersimpan di <b>peramban perangkat ini</b>. Menghapus data situs atau berganti perangkat berarti data tidak ikut, jadi <b>unduh cadangan secara berkala</b> dan simpan di Google Drive Anda."} Setiap dosen memiliki data sendiri.</div>
-   <div class="row"><button class="btn pri" data-act="backup">⬇ Unduh cadangan (.json)</button><label class="btn" style="cursor:pointer">⬆ Pulihkan dari berkas…<input type="file" id="rf" accept=".json,application/json" style="display:none"></label></div>
-   <div class="mut" style="margin-top:8px">${last?"Cadangan terakhir diunduh: "+esc(new Date(last).toLocaleString("id-ID")):"Belum pernah mengunduh cadangan."}</div>
-   ${b.msg?`<div class="note" style="margin-top:10px;background:var(--mint);color:var(--mintd)">${esc(b.msg)}</div>`:""}
-   <div class="mut" style="margin-top:8px">Pemulihan menimpa data yang memiliki ID sama dan tidak menghapus data lain. Untuk memindahkan data ke komputer atau ponsel lain: unduh cadangan di perangkat lama, lalu pulihkan di perangkat baru.</div></div>
+  const g=GS.get();
+  return cl+`<div class="card"><h2>Cadangan ke Google Sheets</h2>
+   <div class="mut" style="margin-bottom:8px">${CLOUD.enabled?"Data utama tersimpan di Supabase; Google Sheets adalah salinan dan rekap yang mudah dibaca.":"Data tersimpan di <b>peramban perangkat ini</b>. Kirim ke Google Sheets Anda secara berkala agar tidak hilang saat cache dihapus atau berganti perangkat."} Setiap pengiriman menulis ulang sheet cadangan dan membuat sheet rekap per kelas serta daftar mahasiswa.</div>
+   <div class="f" style="grid-template-columns:2fr 1fr"><div><label>URL aplikasi web Apps Script (berakhiran /exec)</label><input id="gs-url" value="${esc(g.url||"")}" placeholder="https://script.google.com/macros/s/…/exec"></div><div><label>Token</label><input id="gs-tok" type="password" value="${esc(g.token||"")}"></div></div>
+   <div class="row" style="margin-top:10px"><button class="btn pri" data-act="backup">⬆ Kirim ke Google Sheets</button><button class="btn" data-act="restoregs">⬇ Pulihkan dari Google Sheets</button></div>
+   <div class="mut" style="margin-top:8px">${last?"Terakhir dikirim: "+esc(new Date(last).toLocaleString("id-ID")):"Belum pernah dikirim."}</div>
+   ${b.msg?`<div class="note" style="margin-top:10px;background:${b.err?"#fde7ee":"var(--mint)"};color:${b.err?"#8a2c4a":"var(--mintd)"}">${esc(b.msg)}</div>`:""}
+   <div class="mut" style="margin-top:8px"><b>Pasang sekali:</b> buat Google Sheet, Ekstensi → Apps Script, tempel isi <code>apps_script/Code.gs</code> dari repo, ganti <code>TOKEN</code>, lalu Deploy → Aplikasi web (jalankan sebagai Saya, akses Siapa saja). Salin URL <code>/exec</code> ke kolom di atas dan isi token yang sama. Pemulihan menimpa data ber-ID sama dan tidak menghapus data lain.</div></div>
   <div class="card"><h2>Berbagi dengan dosen lain</h2>
    <div class="mut">Bagikan <b>alamat aplikasi</b> atau berkas <b>index.html</b> ini kepada rekan dosen. Data tidak ikut terbagi, karena tiap dosen mengelola data kelas, DPA, dan bimbingannya sendiri. Rekap nilai kelas dapat diunduh sebagai CSV dari tab Kelas & CPMK untuk dibuka di Excel atau Google Sheets.</div>
    <div class="mut" style="margin-top:6px">Logbook bimbingan dicatat oleh dosen. Isi entri yang berasal dari mahasiswa dengan memilih <b>Ditulis oleh: Mahasiswa</b> pada formulir logbook, lalu tanggapi seperti biasa.</div></div>`;
@@ -349,7 +360,7 @@ const ACT={
   deltask(e){const k=K();if(k&&confirm("Hapus komponen ini?"))setTasks(k,t=>{const i=t.findIndex(x=>x.id===e.dataset.id);if(i>=0)t.splice(i,1)})},
   addmhs(e){const t=e.dataset.type,nim=val("a-nim"),name=val("a-name"),em=normE(val("a-email")),judul=val("a-judul"),kls=val("a-kls");if(!nim||!name)return;
     const id=nid("m");(async()=>{const eh=em?await sha(em):"";await setDoc("mhs/"+id,{type:t,nim,name,judul,kls,eh:eh||"",ms:{},at:Date.now()});if(em)await setDoc("kontak/"+id,{email:em})})()},
-  backup(){doBackup()},csv(){exportCsv()},logout(){CLOUD.logout()},
+  backup(){doBackup()},restoregs(){doRestoreGs()},csv(){exportCsv()},logout(){CLOUD.logout()},
   delmhs(e){if(!confirm("Hapus mahasiswa ini beserta logbook & nilainya?"))return;const id=e.dataset.id;S.sel=null;
     S.log.filter(l=>l.mhsId===id).forEach(l=>del("log/"+l.id));del("nilai/"+id);del("kontak/"+id);del("mhs/"+id)},
   addlog(e){const id=e.dataset.id,topik=val("l-topik");if(!topik)return;

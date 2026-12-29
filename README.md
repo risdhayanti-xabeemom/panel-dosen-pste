@@ -6,7 +6,7 @@ CPMK, IK, CPL, dan bobot mengikuti master dari [RPS Builder](https://github.com/
 
 ## Penyimpanan
 
-- **Tanpa konfigurasi:** data tersimpan di peramban tiap dosen; cadangan lewat berkas JSON (tab Data & Cadangan).
+- **Tanpa konfigurasi:** data tersimpan di peramban tiap dosen; cadangan dikirim ke Google Sheets milik dosen (tab Data & Cadangan).
 - **Dengan Supabase:** dosen masuk dengan email dan kata sandi, data tersimpan di cloud per akun dan dilindungi RLS.
 
 ## Mengaktifkan Supabase
@@ -23,6 +23,17 @@ anon_key = "eyJ..."
 ```
 
 Jangan memakai `service_role key`. RLS membatasi tiap akun pada datanya sendiri.
+
+## Cadangan ke Google Sheets
+
+Dari tab **Data & Cadangan**, satu tombol mengirim data ke Google Sheet milik dosen lewat Google Apps Script. Sheet berisi rekap nilai per kelas, daftar mahasiswa, dan sheet tersembunyi `_cadangan` untuk pemulihan.
+
+1. Buat Google Sheet baru → Ekstensi → Apps Script.
+2. Tempel isi `apps_script/Code.gs`, ganti `TOKEN` dengan kata rahasia Anda.
+3. Deploy → Deployment baru → Aplikasi web → Jalankan sebagai: **Saya**, Yang memiliki akses: **Siapa saja** → Deploy, lalu izinkan akses.
+4. Salin URL berakhiran `/exec` dan token yang sama ke tab Data & Cadangan, lalu klik **Kirim ke Google Sheets**.
+
+Siapa pun yang tahu URL dan token dapat menulis ke sheet itu, jadi pakai token yang panjang dan jangan dibagikan.
 
 ## Menjalankan lokal
 
