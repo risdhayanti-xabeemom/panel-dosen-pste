@@ -393,12 +393,12 @@ const dokTunggu=mid=>XS.dok.filter(d=>d.dosen_id===CLOUD.uid()&&d.mhs_id===mid&&
 const mSnap=m=>({name:m.name,nim:m.nim,judul:m.judul||"",type:m.type});
 
 function dokHtml(d,who,own){const x=d.data||{},key=esc(d.id);const st=x.status||"menunggu";
- const th=(x.thread||[]).map(t=>`<div class="msg ${t.by==="mhs"?"mhs":"dosen"}"><b>${t.by==="mhs"?"Mahasiswa":t.by==="penguji"?"Penguji"+(t.nama?" · "+esc(t.nama):""):(own||"Pembimbing")}</b> <span class="mut">${esc(new Date(t.at).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}))}</span><br>${esc(t.text).replace(/\n/g,"<br>")}</div>`).join("");
+ const th=(x.thread||[]).map((t,i)=>`<div class="msg ${t.by==="mhs"?"mhs":"dosen"}"><b>${t.by==="mhs"?"Mahasiswa":t.by==="penguji"?"Penguji"+(t.nama?" · "+esc(t.nama):""):(own||"Pembimbing")}</b> <span class="mut">${esc(new Date(t.at).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}))}</span>${t.text?"<br>"+esc(t.text).replace(/\n/g,"<br>"):""}${t.file?`<div class="row" style="margin-top:6px"><span class="sp" style="overflow-wrap:anywhere">📎 <b>${esc(t.file.nama)}</b> <span class="mut">${esc(kb(t.file.size))}</span></span><button class="btn sm pri" data-act="dlrev" data-d="${esc(d.dosen_id||"")}" data-id="${key}" data-i="${i}">Unduh hasil review</button></div>`:""}</div>`).join("");
  return `<div class="log ${st==="menunggu"?"wait":st==="disetujui"?"ok":"rev"}"><div class="row"><b style="overflow-wrap:anywhere">${esc(x.nama)}</b>${stPill(st)}<span class="sp"></span>${who!=="mhs"?`<button class="btn sm pri" data-act="dldok" data-d="${esc(d.dosen_id)}" data-id="${key}">Unduh</button>`:""}${who==="owner"?`<button class="btn sm del" data-act="deldok" data-id="${key}">Hapus</button>`:""}</div>
   <div class="mut">${esc(JENIS[x.jenis]||x.jenis)} · ${esc(kb(x.size))} · ${esc(new Date(x.at||0).toLocaleDateString("id-ID",{day:"numeric",month:"short",year:"numeric"}))}</div>${x.catatan?`<div>${esc(x.catatan).replace(/\n/g,"<br>")}</div>`:""}${th}
-  <textarea id="dt-${key}" placeholder="${who==="mhs"?"Balas dosen…":"Catatan review…"}" style="margin-top:6px"></textarea><div class="row" style="margin-top:4px">${who==="mhs"
+  <textarea id="dt-${key}" placeholder="${who==="mhs"?"Balas dosen…":"Catatan review…"}" style="margin-top:6px"></textarea>${who==="mhs"?"":`<div style="margin-top:4px"><label class="mut">Lampirkan berkas hasil review (opsional, maks. 10 MB)</label><input type="file" id="df-${key}" accept="${ACC}"></div>`}<div class="row" style="margin-top:4px">${who==="mhs"
    ?`<button class="btn sm pri" data-act="sbalas" data-id="${key}">Kirim balasan</button><label class="btn sm" style="cursor:pointer">Unggah revisi…<input type="file" data-f="srev" data-id="${key}" accept="${ACC}" style="display:none"></label>`
-   :`<button class="btn sm ok" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="disetujui">Setujui</button><button class="btn sm warn" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="revisi">Minta revisi</button><button class="btn sm" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="">Komentar saja</button>`}</div></div>`}
+   :`<button class="btn sm ok" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="disetujui" ${S.rv?"disabled":""}>${S.rv===d.id?"Mengirim…":"Setujui"}</button><button class="btn sm warn" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="revisi">Minta revisi</button><button class="btn sm" data-act="revdok" data-d="${esc(d.dosen_id)}" data-id="${key}" data-st="">Komentar saja</button>`}</div></div>`}
 
 function vDokM(m){if(!CLOUD.enabled)return"";const L=dokOf(CLOUD.uid(),d=>d.mhs_id===m.id&&!d.ujian_id);
  return `<div class="card"><h2>Dokumen untuk direview (${L.length})</h2>${XS.err?`<div class="note">${esc(XS.err)}</div>`:""}${L.map(d=>dokHtml(d,"owner")).join("")||'<span class="mut">Belum ada. Mahasiswa mengunggah dokumen lewat tautan pribadinya.</span>'}</div>`}
@@ -453,9 +453,23 @@ function vSdok(own){const x=S.sx||{ujian:[],dok:[]};const uj=x.ujian;const L=x.d
 async function sUpload(file,meta){if(S.up)return;if(!file){S.err="Pilih berkas terlebih dahulu.";render(true);return}
  if(!EXT.test(file.name)){S.err="Jenis berkas tidak didukung.";render(true);return}if(file.size>MAXF){S.err="Ukuran berkas melebihi 10 MB.";render(true);return}
  S.up=true;S.err="";render(true);let ok=false;try{await SDB.upload(file,meta);ok=true}catch(e){S.err="Gagal mengunggah: "+(e.message||e)}S.up=false;render(!ok)}
+const simpanBlob=(b,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)};
+const cekBerkas=f=>!EXT.test(f.name)?"Jenis berkas tidak didukung.":f.size>MAXF?"Ukuran berkas melebihi 10 MB.":"";
+async function stDosen(method,path,body,type){const tok=await CLOUD.fresh();const r=await fetch(CLOUD.cfg.url+"/storage/v1/object/"+path,{method,headers:{apikey:CLOUD.cfg.key,Authorization:"Bearer "+tok,...(type?{"Content-Type":type}:{})},body});
+ if(!r.ok){let m="";try{const j=await r.json();m=j.message||j.error||""}catch(e){}throw new Error((m||"Penyimpanan berkas menolak")+" (HTTP "+r.status+")")}return r.json().catch(()=>null)}
+/* kirim tanggapan; berkas review diunggah dulu, lalu dibuatkan tautan unduh bertanda tangan (5 tahun) untuk mahasiswa */
+async function kirimReview(dosen,id,text,status,file){let pf=null;
+ if(file){const safe=file.name.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g,"_").slice(-100),path="review/"+CLOUD.uid()+"/"+nid("rv")+"-"+safe;
+  try{await stDosen("POST","pdte-docs/"+path,file,file.type||"application/octet-stream")}catch(e){throw new Error(/row-level|policy|403/i.test(e.message)?"unggah berkas review belum aktif. Jalankan supabase/schema.sql terbaru di Supabase.":e.message)}
+  pf={nama:file.name,path,size:file.size}}
+ try{if(pf){const j=await stDosen("POST","sign/pdte-docs/"+pf.path,JSON.stringify({expiresIn:157680000}),"application/json");pf.url=j&&(j.signedURL||j.signedUrl)}
+  await CLOUD.rest("rpc/pdte_dok_review",{method:"POST",body:JSON.stringify({p_dosen:dosen,p_id:id,p_text:text,p_status:status,...(pf?{p_file:pf}:{})})})}
+ catch(e){if(pf)await stDosen("DELETE","pdte-docs/"+pf.path).catch(()=>{});throw /Could not find the function/i.test(e.message)?new Error("lampiran review belum aktif. Jalankan supabase/schema.sql terbaru di Supabase."):e}}
+async function dlRev(f){const c=window.PDTE_CFG||{};if(!String(f.url||"").startsWith("/object/sign/pdte-docs/"))throw new Error("Tautan berkas tidak valid.");const r=await fetch(c.url+"/storage/v1"+f.url);if(!r.ok)throw new Error("Berkas review tidak dapat diunduh (HTTP "+r.status+")");simpanBlob(await r.blob(),f.nama||"hasil-review")}
 async function dlDok(d){const tok=await CLOUD.fresh();const r=await fetch(CLOUD.cfg.url+"/storage/v1/object/authenticated/pdte-docs/"+d.data.path,{headers:{apikey:CLOUD.cfg.key,Authorization:"Bearer "+tok}});if(!r.ok)throw new Error("Berkas tidak dapat diunduh (HTTP "+r.status+")");
- const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=d.data.nama||"dokumen";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
+ simpanBlob(await r.blob(),d.data.nama||"dokumen")}
 async function hapusDok(d){const tok=await CLOUD.fresh();const r=await fetch(CLOUD.cfg.url+"/storage/v1/object/pdte-docs/"+d.data.path,{method:"DELETE",headers:{apikey:CLOUD.cfg.key,Authorization:"Bearer "+tok}});if(!r.ok&&r.status!==404&&r.status!==400)throw new Error("Berkas tidak dapat dihapus (HTTP "+r.status+")");
+ for(const t of d.data.thread||[])if(t.file&&String(t.file.path).startsWith("review/"+CLOUD.uid()+"/"))await stDosen("DELETE","pdte-docs/"+t.file.path).catch(()=>{});
  await CLOUD.rest("pdte_dok?dosen_id=eq."+d.dosen_id+"&id=eq."+encodeURIComponent(d.id),{method:"DELETE"})}
 const findDok=(d,id)=>XS.dok.find(x=>x.dosen_id===d&&x.id===id);
 const saveNilaiU=(d,u,ch)=>{let n=XS.nilai.find(q=>q.ujian_id===u&&q.dosen_id===d&&q.penguji_id===CLOUD.uid());if(!n){n={dosen_id:d,ujian_id:u,penguji_id:CLOUD.uid(),email:myMail(),data:{s:{}}};XS.nilai.push(n)}ch(n.data);
@@ -523,7 +537,9 @@ const ACT={
     setDoc("mhs/"+nid("m"),{type:t,nim,name,judul,kls,em,ms:{},tk:rtok(),at:Date.now()})},
   backup(){doBackup()},restoregs(){doRestoreGs()},csv(){exportCsv()},logout(){CLOUD.logout()},
   dldok(e){const d=findDok(e.dataset.d,e.dataset.id);S.keep=1;if(d)dlDok(d).catch(x=>{S.err=x.message;render(true)})},
-  revdok(e){const id=e.dataset.id,tx=val("dt-"+id),st=e.dataset.st;S.keep=1;if(!tx&&!st)return;xsDo(()=>CLOUD.rest("rpc/pdte_dok_review",{method:"POST",body:JSON.stringify({p_dosen:e.dataset.d,p_id:id,p_text:tx,p_status:st})}).then(()=>clr("dt-"+id)))},
+  revdok(e){const id=e.dataset.id,tx=val("dt-"+id),st=e.dataset.st,fi=$("df-"+id),file=fi&&fi.files[0];S.keep=1;if(!tx&&!st&&!file)return;const er=file?cekBerkas(file):"";if(er){S.err=er;return}
+    if(S.rv)return;S.rv=id;S.err="";xsDo(()=>kirimReview(e.dataset.d,id,tx,st,file).then(()=>{clr("dt-"+id);clr("df-"+id)}).finally(()=>{S.rv=null}))},
+  dlrev(e){S.keep=1;const L=S.dosen?XS.dok:S.sx.dok,d=L.find(x=>x.id===e.dataset.id&&(!S.dosen||x.dosen_id===e.dataset.d)),t=d&&(d.data.thread||[])[+e.dataset.i];if(t&&t.file)dlRev(t.file).catch(x=>{S.err=x.message;render(true)})},
   deldok(e){const d=findDok(CLOUD.uid(),e.dataset.id);if(d&&confirm("Hapus dokumen ini beserta berkas dan komentarnya?"))xsDo(()=>hapusDok(d))},
   edituj(e){S.uj=e.dataset.id},batuj(){S.uj=null},
   saveuj(e){const m=S.mhs.find(x=>x.id===e.dataset.m);if(!m)return;const em=[],pn=[];let bad="";val("u-pg").split(/\n/).forEach(r=>{r=r.trim();if(!r)return;const q=r.split(/[,;\t]/),a=q[0].trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a)){bad=r;return}if(em.includes(a))return;em.push(a);pn.push({nama:q.slice(1).join(",").trim()||a.split("@")[0]})});

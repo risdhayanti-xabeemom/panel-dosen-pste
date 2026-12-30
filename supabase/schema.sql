@@ -138,8 +138,10 @@ create policy "nilai: penguji" on public.pdte_nilai_ujian for all to authenticat
 create policy "nilai: pembimbing membaca" on public.pdte_nilai_ujian for select to authenticated
   using (auth.uid() = dosen_id);
 
--- Tanggapan dokumen oleh pembimbing atau penguji: hanya menambah komentar dan mengubah status.
-create or replace function public.pdte_dok_review(p_dosen uuid, p_id text, p_text text, p_status text)
+-- Tanggapan dokumen oleh pembimbing atau penguji: hanya menambah komentar
+-- (boleh disertai berkas hasil review) dan mengubah status.
+drop function if exists public.pdte_dok_review(uuid, text, text, text);
+create or replace function public.pdte_dok_review(p_dosen uuid, p_id text, p_text text, p_status text, p_file jsonb default null)
 returns void language plpgsql security definer set search_path = public as $$
 declare d public.pdte_dok; peran text; nama text;
 begin
@@ -148,6 +150,9 @@ begin
   if auth.uid() = d.dosen_id then peran := 'dosen';
   elsif d.ujian_id is not null and public.pdte_is_penguji(d.dosen_id, d.ujian_id) then peran := 'penguji';
   else raise exception 'Tidak berhak menanggapi dokumen ini'; end if;
+  if p_file is not null and (coalesce(p_file->>'path','') not like 'review/' || auth.uid() || '/%' or length(p_file->>'path') > 400
+     or coalesce(p_file->>'url','') not like '/object/sign/pdte-docs/review/' || auth.uid() || '/%' or length(p_file->>'url') > 2000) then
+    raise exception 'Berkas review tidak valid'; end if;
   if coalesce(p_status,'') not in ('','disetujui','revisi') then raise exception 'Status tidak valid'; end if;
   -- nama penguji diambil dari jadwal ujian; email tidak pernah ditulis ke dokumen
   if peran = 'penguji' then
@@ -156,16 +161,18 @@ begin
   end if;
   update public.pdte_dok set
     data = data
-      || case when length(coalesce(p_text,'')) > 0 then jsonb_build_object('thread',
+      || case when length(coalesce(p_text,'')) > 0 or p_file is not null then jsonb_build_object('thread',
            coalesce(data->'thread','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
-             'by', peran, 'nama', coalesce(nama,''), 'text', left(p_text, 4000), 'at', (extract(epoch from now())*1000)::bigint)))
+             'by', peran, 'nama', coalesce(nama,''), 'text', left(coalesce(p_text,''), 4000), 'at', (extract(epoch from now())*1000)::bigint)
+             || case when p_file is not null then jsonb_build_object('file', jsonb_build_object('nama', left(coalesce(p_file->>'nama','berkas'), 200),
+                  'path', p_file->>'path', 'url', p_file->>'url', 'size', coalesce((p_file->>'size')::bigint, 0))) else '{}'::jsonb end))
          else '{}'::jsonb end
       || case when coalesce(p_status,'') <> '' then jsonb_build_object('status', p_status, 'statusOleh', peran) else '{}'::jsonb end,
     updated_at = now()
   where dosen_id = p_dosen and id = p_id;
 end $$;
-revoke all on function public.pdte_dok_review(uuid, text, text, text) from public, anon;
-grant execute on function public.pdte_dok_review(uuid, text, text, text) to authenticated;
+revoke all on function public.pdte_dok_review(uuid, text, text, text, jsonb) from public, anon;
+grant execute on function public.pdte_dok_review(uuid, text, text, text, jsonb) to authenticated;
 revoke all on function public.pdte_is_penguji(uuid, text) from public, anon;
 grant execute on function public.pdte_is_penguji(uuid, text) to authenticated;
 revoke all on function public.pdte_file_ok(text) from public, anon;
@@ -287,3 +294,12 @@ create policy "pdte: dosen baca" on storage.objects for select to authenticated
 drop policy if exists "pdte: pembimbing hapus" on storage.objects;
 create policy "pdte: pembimbing hapus" on storage.objects for delete to authenticated
   using (bucket_id = 'pdte-docs' and exists (select 1 from public.pdte_dok d where d.dosen_id = auth.uid() and d.data->>'path' = name));
+
+-- Berkas hasil review dosen: folder review/<id akun dosen>/. Mahasiswa mengunduh lewat tautan bertanda tangan yang tercatat pada dokumennya.
+drop policy if exists "pdte: dosen berkas review" on storage.objects;
+create policy "pdte: dosen berkas review" on storage.objects for all to authenticated
+  using (bucket_id = 'pdte-docs' and (storage.foldername(name))[1] = 'review' and (storage.foldername(name))[2] = auth.uid()::text)
+  with check (bucket_id = 'pdte-docs' and (storage.foldername(name))[1] = 'review' and (storage.foldername(name))[2] = auth.uid()::text);
+
+-- Minta API Supabase memuat ulang daftar tabel dan fungsi
+notify pgrst, 'reload schema';

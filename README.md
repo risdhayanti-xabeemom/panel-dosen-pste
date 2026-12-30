@@ -17,6 +17,7 @@ Setiap akun dosen dapat berperan sebagai pembimbing (tab Proyek D3/D4) dan pengu
 
 - **Penguji** menambahkan sendiri mahasiswa yang diujinya, tanpa didaftarkan pembimbing, lalu mengisi jadwal dan nilai ujian proposal/ujian akhir. Penguji mengirim tautan pribadi agar mahasiswa mengunggah naskah dan revisi kepadanya.
 - **Mahasiswa** mengunggah dokumen (maks. 10 MB) lewat tautan dari pembimbing atau tautan dari penguji. Dokumen hanya terlihat oleh dosen pemilik tautan. Nilai ujian tidak ditampilkan ke mahasiswa.
+- **Dosen** (pembimbing atau penguji) dapat melampirkan berkas hasil review pada tanggapannya; mahasiswa mengunduhnya dari halamannya. Tautan unduhnya bertanda tangan dan berlaku 5 tahun atau sampai dokumen dihapus.
 - Data dan nilai pembimbing dan penguji terpisah; masing-masing hanya terlihat di akunnya.
 - **Pemasangan lama:** jalankan ulang seluruh `supabase/schema.sql` di SQL Editor. Skrip aman dijalankan berulang dan tidak menghapus data.
 - Berkas disimpan di bucket privat `pdte-docs`. Berkas tidak ikut dalam cadangan Google Sheets.
