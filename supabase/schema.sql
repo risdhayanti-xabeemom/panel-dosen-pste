@@ -117,9 +117,16 @@ create policy "dok: pembimbing" on public.pdte_dok for all to authenticated
 create policy "dok: penguji membaca" on public.pdte_dok for select to authenticated
   using (ujian_id is not null and public.pdte_is_penguji(dosen_id, ujian_id));
 
+-- Izin tabel untuk akun dosen yang login (aturan RLS tetap membatasi ke data miliknya)
+grant usage on schema public to anon, authenticated;
+revoke all on public.pdte_store, public.pdte_siswa, public.pdte_logbook,
+              public.pdte_ujian, public.pdte_dok, public.pdte_nilai_ujian from anon;
+grant select, insert, update, delete on public.pdte_store, public.pdte_siswa, public.pdte_logbook,
+              public.pdte_ujian, public.pdte_nilai_ujian to authenticated;
 -- Baris dokumen hanya dibuat/diubah lewat fungsi (jalur berkas tidak dapat dipalsukan);
--- pembimbing hanya dapat memindahkan dokumen dari ujian dan menghapusnya.
-revoke insert, update on public.pdte_dok from anon, authenticated;
+-- dosen hanya dapat membaca, menghapus, dan melepas dokumen dari ujian.
+revoke all on public.pdte_dok from authenticated;
+grant select, delete on public.pdte_dok to authenticated;
 grant update (ujian_id) on public.pdte_dok to authenticated;
 
 drop policy if exists "nilai: penguji" on public.pdte_nilai_ujian;
